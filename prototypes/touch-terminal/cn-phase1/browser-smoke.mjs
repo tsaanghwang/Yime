@@ -21,8 +21,8 @@ const boardReady=()=>js("document.querySelectorAll('.key').length===88 && docume
 const stable=()=>until(()=>js("document.querySelector('#board').getAttribute('aria-busy')!=='true'"),'board busy');
 const selector=id=>'[data-key="'+id+'"]';
 async function loc(sel){return js(`(()=>{const r=document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);}
-async function down(p){await rpc('Input.dispatchMouseEvent',{type:'mousePressed',...p,button:'left',buttons:1,clickCount:1});}
-async function up(p){await rpc('Input.dispatchMouseEvent',{type:'mouseReleased',...p,button:'left',buttons:0,clickCount:1});}
+async function down(p,pointerType='mouse'){await rpc('Input.dispatchMouseEvent',{type:'mousePressed',...p,button:'left',buttons:1,clickCount:1,pointerType});}
+async function up(p,pointerType='mouse'){await rpc('Input.dispatchMouseEvent',{type:'mouseReleased',...p,button:'left',buttons:0,clickCount:1,pointerType});}
 const click=async sel=>{const p=await loc(sel);await down(p);await up(p);await stable();};
 const tap=id=>click(selector(id));
 const text=()=>js("document.querySelector('#output').value");
@@ -79,11 +79,22 @@ try{
    assert.equal(await text(),before);
    const q=await loc('.cand');await down(q);const q2={x:q.x+25,y:q.y};
    await rpc('Input.dispatchMouseEvent',{type:'mouseMoved',...q2,button:'left',buttons:1});await up(q2);await stable();assert.equal(await text(),before);
+   // Keep both coordinates on the same candidate; only the release crosses the drag threshold.
+   await js("document.querySelector('.cand').style.minWidth='72px'");
+   const pen=await loc('.cand');
+   const penRelease={x:pen.x+12,y:pen.y};
+   assert.equal(await js("document.elementFromPoint("+penRelease.x+","+penRelease.y+").closest('.cand')===document.querySelector('.cand')"),true);
+   await down(pen,'pen');await up(penRelease,'pen');await stable();
+   assert.equal(await text(),before,'pen displacement on release must not commit');
+   assert.equal((await compose()).slice(-code.length),code);
    const digitKey=model.contract.keys.find(k=>k.layers?.bottomRight.legend==='1');
    await tap('CN.CTL.altGrLeft');await tap(digitKey.id);assert.equal(await text(),before);assert.equal((await compose()).slice(-code.length),code);
   }
   const i=await js("[...document.querySelectorAll('.cand')].findIndex(x=>x.textContent==='你')");
-  await click('.cand:nth-child('+(i+1)+')');
+  const choice='.cand:nth-child('+(i+1)+')';
+  if(mode==='variable'){
+   const pen=await loc(choice);await down(pen,'pen');await up(pen,'pen');await stable();
+  }else await click(choice);
   assert.equal(await text(),before+'你');assert.equal(await compose(),'⎵');
  }
  await rpc('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2});

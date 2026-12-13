@@ -274,15 +274,20 @@ cand.addEventListener('pointerdown',e=>{
   drag={pointer:e.pointerId,x:e.clientX,y:e.clientY,left:cand.scrollLeft,top:cand.scrollTop,start:e.target.closest('.cand')?.record,stamp:keyStamp,moved:false};
   cand.setPointerCapture(e.pointerId);
 });
+function moveCandidateGesture(g,e){
+  const dx=e.clientX-g.x,dy=e.clientY-g.y;
+  if(Math.hypot(dx,dy)>7)g.moved=true;
+  if(g.moved){if(expanded)cand.scrollTop=g.top-dy;else cand.scrollLeft=g.left-dx;}
+}
 cand.addEventListener('pointermove',e=>{
   if(drag?.pointer!==e.pointerId)return;
-  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
-  if(Math.hypot(dx,dy)>7)drag.moved=true;
-  if(drag.moved){if(expanded)cand.scrollTop=drag.top-dy;else cand.scrollLeft=drag.left-dx;}
+  moveCandidateGesture(drag,e);
 });
 cand.addEventListener('pointerup',e=>{
   const g=drag;if(g?.pointer!==e.pointerId)return;drag=null;
   if(!sameGesture(g,keyStamp))return;
+  // The release can contain the first sample beyond the drag threshold.
+  moveCandidateGesture(g,e);
   const c=document.elementFromPoint(e.clientX,e.clientY)?.closest('.cand')?.record;
   const choice=selection(g.moved,g.start,c);
   if(choice)run(s=>choose(choice,s));else if(g.moved&&hasMore&&visibleTail())run(s=>more(s));
