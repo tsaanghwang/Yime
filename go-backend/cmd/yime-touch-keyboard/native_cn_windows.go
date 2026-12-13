@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"strings"
 	"time"
 
 	"github.com/tsaanghwang/Yime/go-backend/internal/keyboardlab"
@@ -414,9 +413,6 @@ func (a *ui) drawNativeCN(dc uintptr, r rect) {
 			txt(msg, b, 0xffffff, 0x25|0x8000)
 		default:
 			label := k.Legend
-			if strings.HasPrefix(label, "<i ") {
-				label = "⚙"
-			}
 			switch k.Action.Value {
 			case "levelLock":
 				label = map[string]string{"unlocked": "Level Lock", "shiftLock": "Shift Lock", "altGrLock": "AltGr Lock"}[v.lock]

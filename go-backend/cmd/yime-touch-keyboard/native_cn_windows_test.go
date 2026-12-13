@@ -133,3 +133,23 @@ func TestNativeCNPopupAndLiteralGuard(t *testing.T) {
 	}
 	t.Fatal("no contract popup")
 }
+
+func TestNativeCNControlLegends(t *testing.T) {
+	a := nativeCNFixture(t)
+	want := map[string]string{
+		"settings": "\u2699", "emoji": "\u263a", "voiceInput": "\U0001f3a4",
+		"home": "\u21e4", "arrowLeft": "\u2190", "arrowUp": "\u2191",
+		"arrowDown": "\u2193", "arrowRight": "\u2192", "end": "\u21e5",
+	}
+	for _, k := range a.nativeCN.spec.Keys {
+		if label, ok := want[k.Action.Value]; ok {
+			if k.Legend != label {
+				t.Errorf("%s legend = %q, want %q", k.ID, k.Legend, label)
+			}
+			delete(want, k.Action.Value)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing controls: %v", want)
+	}
+}

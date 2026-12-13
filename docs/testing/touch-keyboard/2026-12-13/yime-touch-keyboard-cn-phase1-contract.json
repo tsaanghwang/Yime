@@ -3,7 +3,7 @@
   "status": "preview-contract-not-runtime",
   "geometrySource": {
     "file": "yime-touch-keyboard-layout-cn-custom-matrix.json",
-    "sha256": "838cdae2917e611b1f4bae57fe1364398dada6a22201e757eb186baa62e96be7",
+    "sha256": "9e6e904d06d05f7f366d95dab51a9b460c90b89f25e1f0f8bde7a98365d6a431",
     "boundsU": [
       18,
       5.5
@@ -84,7 +84,7 @@
         0.5
       ],
       "id": "CN.CTL.settings",
-      "legend": "<i class='fa fa-cog'></i>",
+      "legend": "⚙",
       "action": {
         "kind": "command",
         "value": "settings"
@@ -103,7 +103,7 @@
         0.5
       ],
       "id": "CN.CTL.emoji",
-      "legend": "<i class='fa fa-smile-o'></i>",
+      "legend": "☺",
       "action": {
         "kind": "command",
         "value": "emoji"
@@ -2699,7 +2699,7 @@
         1
       ],
       "id": "CN.CTL.voiceInput",
-      "legend": "<i class='fa fa-microphone'></i>",
+      "legend": "🎤",
       "action": {
         "kind": "command",
         "value": "voiceInput"
@@ -2796,7 +2796,7 @@
         1
       ],
       "id": "CN.CTL.home",
-      "legend": "<i class='kb kb-Line-Start'></i>",
+      "legend": "⇤",
       "action": {
         "kind": "command",
         "value": "home"
@@ -2815,7 +2815,7 @@
         1
       ],
       "id": "CN.CTL.arrowLeft",
-      "legend": "<i class='kb kb-Arrows-Left'></i>",
+      "legend": "←",
       "action": {
         "kind": "command",
         "value": "arrowLeft"
@@ -2834,7 +2834,7 @@
         1
       ],
       "id": "CN.CTL.arrowUp",
-      "legend": "<i class='kb kb-Arrows-Up'></i>",
+      "legend": "↑",
       "action": {
         "kind": "command",
         "value": "arrowUp"
@@ -2853,7 +2853,7 @@
         1
       ],
       "id": "CN.CTL.arrowDown",
-      "legend": "<i class='kb kb-Arrows-Down'></i>",
+      "legend": "↓",
       "action": {
         "kind": "command",
         "value": "arrowDown"
@@ -2872,7 +2872,7 @@
         1
       ],
       "id": "CN.CTL.arrowRight",
-      "legend": "<i class='kb kb-Arrows-Right'></i>",
+      "legend": "→",
       "action": {
         "kind": "command",
         "value": "arrowRight"
@@ -2891,7 +2891,7 @@
         1
       ],
       "id": "CN.CTL.end",
-      "legend": "<i class='kb kb-Line-End'></i>",
+      "legend": "⇥",
       "action": {
         "kind": "command",
         "value": "end"

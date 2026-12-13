@@ -15,12 +15,12 @@
       "w": 0.5,
       "h": 0.5
     },
-    "<i class='fa fa-cog'></i>",
+    "⚙",
     {
       "w": 0.5,
       "h": 0.5
     },
-    "<i class='fa fa-smile-o'></i>",
+    "☺",
     {
       "a": 6,
       "w": 0.5,
@@ -201,7 +201,7 @@
     "Page Up",
     "Alt",
     "中文",
-    "<i class='fa fa-microphone'></i>",
+    "🎤",
     "AltGr",
     {
       "c": "#333333",
@@ -218,11 +218,11 @@
       "t": "#FFFFFF"
     },
     "AltGr",
-    "<i class='kb kb-Line-Start'></i>",
-    "<i class='kb kb-Arrows-Left'></i>",
-    "<i class='kb kb-Arrows-Up'></i>",
-    "<i class='kb kb-Arrows-Down'></i>",
-    "<i class='kb kb-Arrows-Right'></i>",
-    "<i class='kb kb-Line-End'></i>"
+    "⇤",
+    "←",
+    "↑",
+    "↓",
+    "→",
+    "⇥"
   ]
 ]
