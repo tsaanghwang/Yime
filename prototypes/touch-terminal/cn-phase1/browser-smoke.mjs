@@ -101,6 +101,14 @@ try{
  const h=await js("document.querySelector('.key[data-key=\"CN.SOUND.M06\"]').getBoundingClientRect().height");
  await rpc('Emulation.setDeviceMetricsOverride',{width:1000,height:850,deviceScaleFactor:1,mobile:false});await sleep(100);
  assert.equal(await js("document.querySelector('.key[data-key=\"CN.SOUND.M06\"]').getBoundingClientRect().height"),h);
+ const confirmed=await text();
+ await viaCarrier('n',model);await viaCarrier('i',model);
+ await tap('CN.CTL.backspace');assert.equal(await compose(),'\u7ec4\u5408 n','combination Backspace');
+ assert.equal(await text(),confirmed,'composition must not delete confirmed text');
+ await clear();
+ await tap('CN.CTL.backspace');assert.equal(await text(),[...confirmed].slice(0,-1).join(''),'document Backspace');
+ await tap('CN.CTL.selectAll');await tap('CN.CTL.backspace');assert.equal(await text(),'','Backspace removes selection');
+ console.log('PASS: one Backspace edits composition, preceding character, or selection');
  assert.deepEqual(errs,[]);
  console.log('PASS: 88 keys, locks, popup select/cancel, real three-mode candidate commits, synchronized expansion, drag/digit/stale release never commit, width fit preserves key height');
 }finally{

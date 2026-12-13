@@ -3,7 +3,7 @@
   "status": "preview-contract-not-runtime",
   "geometrySource": {
     "file": "yime-touch-keyboard-layout-cn-custom-matrix.json",
-    "sha256": "9f2471a8e7cbb1aff828dc6dc9e47b86bfe09db336ad3175f13733be43944885",
+    "sha256": "838cdae2917e611b1f4bae57fe1364398dada6a22201e757eb186baa62e96be7",
     "boundsU": [
       18,
       5.5
