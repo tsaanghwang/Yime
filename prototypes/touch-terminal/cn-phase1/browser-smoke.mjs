@@ -120,6 +120,35 @@ try{
  await tap('CN.CTL.backspace');assert.equal(await text(),[...confirmed].slice(0,-1).join(''),'document Backspace');
  await tap('CN.CTL.selectAll');await tap('CN.CTL.backspace');assert.equal(await text(),'','Backspace removes selection');
  console.log('PASS: one Backspace edits composition, preceding character, or selection');
+ // Exercise both physical Space keys, without making any host writes.
+ const compositionSpace='CN.CTL.spaceComposition',statusSpace='CN.CTL.spaceStatus';
+ const spaceCandidate=()=>js("document.querySelector('[data-key=\"CN.CTL.spaceComposition\"] .space-label span:nth-child(2)').textContent");
+ for(const id of [compositionSpace,statusSpace]){
+  const start=await text();
+  await viaCarrier('n',model);await viaCarrier('i',model);
+  await until(async()=>!!await spaceCandidate(),'Space key has no live candidate label');
+  const shown=await spaceCandidate();
+  await tap('CN.CTL.altGrLeft');await tap(dot.id);
+  assert.equal(await text(),start,'literal punctuation must not commit active composition');
+  assert.equal(await spaceCandidate(),shown,'rejected literal must leave the candidate intact');
+  await tap(id);
+  assert.equal(await text(),start+shown,'Space must commit exactly the displayed candidate');
+  assert.equal(await spaceCandidate(),'','Space must clear the old candidate label');
+  await tap(id);assert.equal(await text(),start+shown+' ','idle Space must insert one space');
+ }
+ await viaCarrier('n',model);await viaCarrier('i',model);
+ const pagingText=await text(),pagingComposition=await compose();
+ // Widen fixture candidates to require scrolling even on a wide test display.
+ await js("document.querySelectorAll('.cand').forEach(el=>el.style.minWidth='120px')");
+ await until(()=>js("(()=>{const el=document.querySelector('#candidates');return el.scrollWidth>el.clientWidth;})()"),'candidate strip did not overflow');
+ await tap('CN.CTL.pageDown');
+ await until(()=>js("document.querySelector('#candidates').scrollLeft>0"),'Page Down did not scroll');
+ await tap('CN.CTL.pageUp');
+ await until(()=>js("document.querySelector('#candidates').scrollLeft===0"),'Page Up did not return');
+ assert.equal(await text(),pagingText,'paging must not commit');
+ assert.equal(await compose(),pagingComposition,'paging must not change composition');
+ await clear();
+ console.log('PASS: both Space keys commit the displayed candidate, clear its label, and insert one idle space; blocked punctuation and paging never commit');
  assert.deepEqual(errs,[]);
  console.log('PASS: 88 keys, locks, popup select/cancel, real three-mode candidate commits, synchronized expansion, drag/digit/stale release never commit, width fit preserves key height');
 }finally{
