@@ -21,6 +21,7 @@ const maxBody = 8192
 type lab struct {
 	staticRoot, layoutID, origin, token string
 	repositoryRoot                      string
+	phase1                              *phase1Model
 	builds                              map[string]yimecore.IndexBuildResult
 	service                             *Service
 }
@@ -75,7 +76,9 @@ func (a *lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	a.static(w, r)
+	if !a.cnPhase1(w, r) {
+		a.static(w, r)
+	}
 }
 
 func (a *lab) open(w http.ResponseWriter, r *http.Request) {

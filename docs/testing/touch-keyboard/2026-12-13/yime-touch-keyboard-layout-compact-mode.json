@@ -1,0 +1,125 @@
+[
+  {
+    "backcolor": "#030303",
+    "name": "yime-touch-keyboard-layout-compact-mode",
+    "notes": "# Touch Keyboard Notes - 2026-12-13\r\n\r\n1. 压缩模式：加载本文件 `yime-touch-keyboard-layout-compact-mode.json` 后，以非压缩模式的按键尺寸为基准，按比例缩小至 50%（宽、高各减半）。\r\n2. 分档键帽显示：有分档图例的键，每次只显示当前档的一组图例，其余档不显示。\r\n   2.1 中文状态：默认只显示 Bottom-Left；按下 Shift 时只显示 Top-Left。\r\n   2.2 英文状态：只显示 Bottom-Right；按下 Shift 时，Bottom-Right 的字母改为大写显示，不切换到 Top-Left。\r\n",
+    "radii": "20px /*all corners rounded equally*/",
+    "pcb": false,
+    "plate": false
+  },
+  [
+    {
+      "c": "#222222",
+      "t": "#FFFFFF",
+      "a": 7,
+      "f": 1
+    },
+    "<i class='fa fa-cog'></i>",
+    {
+      "x": 8
+    },
+    "⌧"
+  ],
+  [
+    {
+      "c": "#333333",
+      "a": 4
+    },
+    "1\nN24\n\n1",
+    "2\nN04\n\n2",
+    "3\nN03\n\n3",
+    "4\nN02\n\n4",
+    "5\nN01\n\n5",
+    "6\nN05\n\n6",
+    "7\nN06\n\n7",
+    "8\nN07\n\n8",
+    "9\nN08\n\n9",
+    "0\nN20\n\n0"
+  ],
+  [
+    {
+      "n": true
+    },
+    "R07\nM01\n\nq",
+    "R08\nM02\n\nw",
+    "R09\nM03\n\ne",
+    {
+      "n": true
+    },
+    "R10\nM10\n\nr",
+    "R13\nM13\n\nt",
+    "R04\nM16\n\ny",
+    "M25\nM28\n\nu",
+    "M22\nM19\n\ni",
+    "（）\nM31\n\no",
+    "！\nN21\n\np"
+  ],
+  [
+    "R16\nM04\n\n;",
+    "R17\nM05\n\ns",
+    "R18\nM06\n\nd",
+    "R11\nM11\n\nf",
+    "R14\nM14\n\ng",
+    "R05\nM17\n\nh",
+    "M26\nM29\n\nj",
+    "M23\nM20\n\nk",
+    "…\nM32\n\nl",
+    "?\nN22\n\n!"
+  ],
+  [
+    "：\nM07\n\n:",
+    "；\nM08\n\na",
+    "“”\nM09\n\nz",
+    "R12\nM12\n\nx",
+    "R15\nM15\n\nc",
+    "R06\nM18\n\nv",
+    "M27\nM30\n\nb",
+    "M24\nM21\n\nn",
+    "—\nM33\n\nm",
+    "N26\nN23\n\n?"
+  ],
+  [
+    {
+      "c": "#222222",
+      "a": 7
+    },
+    "⇧",
+    {
+      "c": "#333333",
+      "a": 4
+    },
+    "N27\nN19\n\n'",
+    "N15\nN18\n\n\"",
+    "N14\nN17\n\n()",
+    "N13\nN16\n\n_",
+    "、\nN09\n\n-",
+    "，\nN10\n\n,",
+    "。\nN11\n\n.",
+    "N12\nN26\n\n…",
+    {
+      "c": "#222222",
+      "a": 7
+    },
+    "⇧"
+  ],
+  [
+    {
+      "t": "#737373",
+      "w": 2
+    },
+    "⎵",
+    {
+      "t": "#FFFFFF"
+    },
+    "符",
+    "<i class='fa fa-smile-o'></i>",
+    "中",
+    "<i class='fa fa-microphone'></i>",
+    "⌨",
+    "⌫",
+    {
+      "w": 2
+    },
+    "⏎"
+  ]
+]

@@ -1,0 +1,80 @@
+[
+  {
+    "backcolor": "#030303",
+    "name": "Yime Touch keyboard layout key pattern",
+    "radii": "20px /*all corners rounded equally*/",
+    "pcb": false,
+    "plate": false
+  },
+  [
+    {
+      "c": "#222222",
+      "t": "#737373",
+      "a": 7,
+      "w": 1.5
+    },
+    "Level Lock",
+    {
+      "c": "#333333",
+      "t": "#B2FF59\n\n\n#38BDF8\n\n\n\n\n\n#FFFFFF",
+      "a": 4,
+      "fa": [
+        1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        5
+      ]
+    },
+    "▯\n\n\n▯\n\n\n\n\n\n▯"
+  ],
+  [
+    {
+      "c": "#EA580C",
+      "t": "#FFFFFF",
+      "a": 7,
+      "f": 3,
+      "w": 1.5
+    },
+    "Shift Lock",
+    {
+      "c": "#333333",
+      "t": "#FFFFFF\n#737373\n\n#737373\n\n\n\n\n\n#B2FF59",
+      "a": 4,
+      "fa": [
+        1,
+        1,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        5
+      ]
+    },
+    "\n▯\n\n▯\n\n\n\n\n\n▯"
+  ],
+  [
+    {
+      "c": "#0078D4",
+      "t": "#FFFFFF",
+      "a": 7,
+      "f": 3,
+      "w": 1.5
+    },
+    "AltGr Lock",
+    {
+      "c": "#333333",
+      "t": "#737373\n\n\n\n\n\n\n\n\n#38BDF8",
+      "a": 4
+    },
+    "▯\n▯\n\n\n\n\n\n\n\n▯"
+  ]
+]
