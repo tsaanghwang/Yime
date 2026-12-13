@@ -86,7 +86,7 @@ On this machine, Win32 builds require:
 
 ```powershell
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
-$env:RUSTUP_TOOLCHAIN = "stable-i686-pc-windows-msvc"
+$env:RUSTUP_TOOLCHAIN = "1.97.0-i686-pc-windows-msvc"
 cmd /c build.bat
 ```
 

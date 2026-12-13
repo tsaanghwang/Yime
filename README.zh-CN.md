@@ -74,13 +74,14 @@
 
 ## 开发与验证
 
-工具链以 [tools/toolchain.lock.json](tools/toolchain.lock.json) 和 [CI 配置](.github/workflows/ci.yaml) 为准。主要依赖为 Windows C++ 构建工具、CMake、Go、Python 离线工具环境；Rime/PIME Launcher 另需完整的 `stable-i686-pc-windows-msvc` Rust **主机工具链**与锁定的 Corrosion。当前 CI 使用 Go 1.26.4，`go-backend/go.mod` 的最低版本为 1.25。
+工具链以 [tools/toolchain.lock.json](tools/toolchain.lock.json) 和 [CI 配置](.github/workflows/ci.yaml) 为准。主要依赖为 Windows C++ 构建工具、CMake、Go、Python 离线工具环境；Rime/PIME Launcher 另需完整的 `1.97.0-i686-pc-windows-msvc` Rust **主机工具链**与锁定的 Corrosion。当前 CI 使用 Go 1.26.4，`go-backend/go.mod` 的最低版本为 1.25。
 
 在仓库根目录执行 PowerShell 工作时，统一使用 checked 入口；默认选择 PS7，兼容检查明确选择 PS5。复杂参数用 UTF-8 JSON 文件传入，见[调用说明](tools/powershell/README.md)。
 
 ```text
 python tools/verify_toolchain_lock.py
-rustup toolchain install stable-i686-pc-windows-msvc --profile minimal
+# x64 Windows 上，若 rustup toolchain install --help 列出了 --force-non-host，请在命令末尾加上该参数。
+rustup toolchain install 1.97.0-i686-pc-windows-msvc --profile minimal
 python tools/powershell/run_checked.py --script Build.ps1 --edition ps7
 ```
 

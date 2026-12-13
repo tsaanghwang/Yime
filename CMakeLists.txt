@@ -70,9 +70,9 @@ if("${CMAKE_SIZEOF_VOID_P}" EQUAL "4")
     # the i686 target MSVC lib paths into the host-side build-scripts / proc-macros
     # (serde, getrandom, proc-macro2, ...), producing LNK4272 machine-type conflicts
     # and 145+ unresolved externals. With an i686 host there is no host/target split
-    # and build-scripts link correctly. Requires: rustup toolchain install
-    # stable-i686-pc-windows-msvc  (i686 binaries run on x64 Windows via WoW64).
-    set(Rust_TOOLCHAIN "stable-i686-pc-windows-msvc" CACHE STRING "Rust toolchain for 32-bit PIMELauncher build")
+    # and build-scripts link correctly. Rust 1.100 dropped i686 Windows host
+    # tools. Use the exact release recorded in tools/toolchain.lock.json.
+    set(Rust_TOOLCHAIN "1.97.0-i686-pc-windows-msvc" CACHE STRING "Rust toolchain for 32-bit PIMELauncher build")
 
     # Corrosion v0.6.1 is vendored at its pinned upstream commit. Do not replace
     # this with FetchContent: a fresh Yime checkout must configure without

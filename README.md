@@ -75,13 +75,14 @@ are carried by virtual shouyin in Yime. A virtual shouyin also marks an explicit
 
 ## Development and validation
 
-Use [tools/toolchain.lock.json](tools/toolchain.lock.json) and the [CI workflow](.github/workflows/ci.yaml) as the toolchain references. Builds use Windows C++ tools, CMake, Go and Python offline tools. Rime/PIME's Launcher additionally requires the full `stable-i686-pc-windows-msvc` Rust **host toolchain** and pinned Corrosion. CI uses Go 1.26.4; `go-backend/go.mod` requires at least Go 1.25.
+Use [tools/toolchain.lock.json](tools/toolchain.lock.json) and the [CI workflow](.github/workflows/ci.yaml) as the toolchain references. Builds use Windows C++ tools, CMake, Go and Python offline tools. Rime/PIME's Launcher additionally requires the full `1.97.0-i686-pc-windows-msvc` Rust **host toolchain** and pinned Corrosion. CI uses Go 1.26.4; `go-backend/go.mod` requires at least Go 1.25.
 
 Run repository PowerShell work through the checked entry point. Select PS7 by default and PS5 explicitly for compatibility checks; pass complex parameters in UTF-8 JSON. See the [PowerShell guide](tools/powershell/README.md).
 
 ```text
 python tools/verify_toolchain_lock.py
-rustup toolchain install stable-i686-pc-windows-msvc --profile minimal
+# On x64 Windows, append --force-non-host if rustup toolchain install --help lists it.
+rustup toolchain install 1.97.0-i686-pc-windows-msvc --profile minimal
 python tools/powershell/run_checked.py --script Build.ps1 --edition ps7
 ```
 

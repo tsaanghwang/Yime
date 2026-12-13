@@ -182,7 +182,7 @@ python -X utf8 tools/powershell/run_checked.py --script tools/yimecore/build-loc
 
 该入口在选定 PowerShell 进程中先检查再执行。PS5 兼容性检查应明确选择 `--edition ps5`；语法通过不等于运行成功。源码工具应输出到全新隔离目录，维护测试另行记录。
 
-PIMELauncher 的 Win32 构建保持 `stable-i686-pc-windows-msvc` **主机工具链**与 Corrosion 固定依赖；只在默认 x64 Rust 工具链添加 i686 target 不能替代它。当前依赖版本以仓库构建配置和工具链锁为准。
+PIMELauncher 的 Win32 构建保持 `1.97.0-i686-pc-windows-msvc` **主机工具链**与 Corrosion 固定依赖；只在默认 x64 Rust 工具链添加 i686 target 不能替代它。当前依赖版本以仓库构建配置和工具链锁为准。
 
 简版安装支持任一单产品或同时选择两套；双套先校验全部所选包，再顺序执行，失败时停止并报告。默认保留本产品用户数据，显式 `-ResetData` 才重置；维护过程中不强关文档应用，不改变默认输入法。
 
