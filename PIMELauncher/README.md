@@ -21,11 +21,12 @@ PIMELauncher is designed with modularity in mind:
 ### Prerequisites
 
 - **Windows OS:** Required for named pipes and Windows API integrations.
-- **Rust Toolchain:** Install via [rustup.rs](https://rustup.rs/) (Stable channel recommended).
+- **Rust Toolchain:** Install via [rustup.rs](https://rustup.rs/).
 - **32-bit Host Toolchain:** Install the pinned i686 host toolchain used by the root CMake build:
   ```powershell
-  rustup toolchain install stable-i686-pc-windows-msvc --profile minimal
+  rustup toolchain install 1.97.0-i686-pc-windows-msvc --profile minimal
   ```
+  On x64 Windows, append `--force-non-host` if listed by `rustup toolchain install --help`. Rust 1.100 and later ship only the standard library for this target.
 
 ### Integrated Build (Recommended)
 
@@ -49,7 +50,7 @@ You can still build the launcher independently for development purposes:
 
 ```powershell
 cd PIMELauncher
-rustup run stable-i686-pc-windows-msvc cargo build --release
+rustup run 1.97.0-i686-pc-windows-msvc cargo build --release
 ```
 
 *Note: Manual cargo builds will place the binary in `PIMELauncher/target/i686-pc-windows-msvc/release/PIMELauncher.exe`.*
@@ -76,7 +77,7 @@ The project includes an extensive test suite, including integration tests that s
 
 ```powershell
 # From the PIMELauncher directory
-rustup run stable-i686-pc-windows-msvc cargo test
+rustup run 1.97.0-i686-pc-windows-msvc cargo test
 ```
 
 ## AI Disclosure & Acknowledgments

@@ -19,7 +19,7 @@
 
 - Visual Studio 2022（CMake + C++ TSF）
 - Go 1.26.4（CI 和可复现构建版本；`go-backend/go.mod` 的最低版本为 1.25）
-- Rust 的完整 `stable-i686-pc-windows-msvc` 主机工具链（PIMELauncher）
+- Rust 的完整 `1.97.0-i686-pc-windows-msvc` 主机工具链（PIMELauncher）
 - Python 3.14 离线工具环境；PowerShell 工作统一通过 [checked 入口](tools/powershell/README.md)，默认 PS7，兼容检查明确 PS5
 
 上述 PIMELauncher／根构建入口属于 Rime/PIME 产品。YimeCore 构包与隔离测试入口见 [tools/yimecore](tools/yimecore/README.md)，从当前源码和显式数据构建，不依赖已安装 Rime/PIME 或 PIMELauncher；具体工具链和目标范围由各自构包描述约束。

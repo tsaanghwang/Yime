@@ -4,7 +4,7 @@
 
 ## 开发构建
 
-按 `tools/toolchain.lock.json` 准备工具链，执行 `python tools/verify_toolchain_lock.py`。Win32 PIMELauncher 使用固定的 `stable-i686-pc-windows-msvc` host 工具链与 Corrosion v0.6.1。Go EXE 版本来自 `version.txt`，构建保持 `-trimpath -buildvcs=false`；依赖来源及资源哈希按现有构建入口验证。
+按 `tools/toolchain.lock.json` 准备工具链，执行 `python tools/verify_toolchain_lock.py`。Win32 PIMELauncher 使用固定的 `1.97.0-i686-pc-windows-msvc` host 工具链与 Corrosion v0.6.1。Go EXE 版本来自 `version.txt`，构建保持 `-trimpath -buildvcs=false`；依赖来源及资源哈希按现有构建入口验证。
 
 Rime/PIME 从根目录 `Build.ps1` 构建并制包；YimeCore 先用 `tools/yimecore/build-local-product.ps1` 构建独立载荷，再交给 `installer/simple/Build-Package.ps1`。仓库内 PowerShell 均通过 `tools/powershell/run_checked.py` 执行。包清单是各产品的 `product-package.json`，不能继续使用已退役的 NSIS 清单或事务收据。
 
