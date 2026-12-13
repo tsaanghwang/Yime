@@ -5,6 +5,9 @@ const board=$('board'),cand=$('candidates'),popup=$('popup'),output=$('output'),
 const button=(text,cls)=>{const e=document.createElement('button');e.type='button';e.textContent=text;e.className=cls;return e;};
 const keyNames={settings:'设置',emoji:'表情',compactMode:'⌨',hideToTray:'⌧',voiceInput:'语音',home:'Home',end:'End',arrowLeft:'←',arrowRight:'→',arrowUp:'↑',arrowDown:'↓',selectionMode:'选区',selectAll:'全选'};
 const cancelFlag=Symbol('cancel');
+const penCandidateConfirmMs=60;
+let penCandidateTimer=null;
+document.title+=' [Pen60]';
 let info,contract,codes,layers,session,epoch=0,keyStamp=0,scale=1,busy=false,ready=false,expanded=false,selecting=false,hasMore=false,loadedMin=0,loadedMax=0,gesture=null,drag=null,viewSig='',text='',anchor=0,caret=0;
 let pages=new Map(),buttons=new Map(),idle=Promise.resolve();
 function notice(value){$('hint').textContent=value;renderKeys();}
@@ -21,8 +24,12 @@ function requestedCandidate(){
   const b=[...cand.children].find(e=>{const r=e.getBoundingClientRect();return expanded?r.bottom>bound.top&&r.top<bound.bottom:r.right>bound.left&&r.left<bound.right;});
   return b?.record??candidatesOf(pages)[0]??null;
 }
+function cancelPenCandidate(){
+  if(penCandidateTimer!==null)clearTimeout(penCandidateTimer);
+  penCandidateTimer=null;
+}
 function discardUI(){
-  closeGesture();drag=null;keyStamp++;
+  cancelPenCandidate();closeGesture();drag=null;keyStamp++;
 }
 function run(job){
   if(!ready||busy)return;
@@ -108,6 +115,7 @@ function chooseAction(action){
   command(action.value);
 }
 function command(action){
+  cancelPenCandidate();
   if(action==='candidateToggle')return toggle();
   if(action==='settings'){const c=$('calibrate');c.hidden=!c.hidden;return;}
   if(action==='escape'){run(async s=>{await dispatch('clear',{},s);resetCandidates();selecting=false;});return;}
@@ -268,6 +276,8 @@ function attachKey(key){
   el.addEventListener('lostpointercapture',e=>end(e,false));
   buttons.set(key,el);board.append(el);
 }
+// A fresh contact supersedes an unconfirmed pen tap.
+document.addEventListener('pointerdown',cancelPenCandidate,true);
 cand.addEventListener('pointerdown',e=>{
   if(!ready||busy||e.button!==0)return;
   e.preventDefault();
@@ -290,11 +300,23 @@ cand.addEventListener('pointerup',e=>{
   moveCandidateGesture(g,e);
   const c=document.elementFromPoint(e.clientX,e.clientY)?.closest('.cand')?.record;
   const choice=selection(g.moved,g.start,c);
-  if(choice)run(s=>choose(choice,s));else if(g.moved&&hasMore&&visibleTail())run(s=>more(s));
+  if(choice){
+    if(e.pointerType!=='pen'){run(s=>choose(choice,s));return;}
+    const live=session, revision=live.revision, stamp=epoch;
+    penCandidateTimer=setTimeout(()=>{
+      penCandidateTimer=null;
+      if(epoch===stamp&&session===live&&session.revision===revision&&sameGesture(g,keyStamp)){
+        run(s=>choose(choice,s));
+      }
+    },penCandidateConfirmMs);
+  }else if(g.moved&&hasMore&&visibleTail())run(s=>more(s));
 });
 for(const type of ['pointercancel','lostpointercapture'])cand.addEventListener(type,()=>{drag=null;});
 cand.addEventListener('scroll',()=>{renderKeys();if(!drag&&composing()&&hasMore&&visibleTail())run(s=>more(s));});
-cand.addEventListener('click',e=>{if(e.detail===0&&e.target.closest('.cand')?.record)run(s=>choose(e.target.closest('.cand').record,s));});
+cand.addEventListener('click',e=>{
+  const choice=e.target.closest('.cand')?.record;
+  if(e.detail===0&&!e.pointerType&&choice){cancelPenCandidate();run(s=>choose(choice,s));}
+});
 async function reopen(m){
   const old=session, prior=idle, stamp=++epoch;
   ready=false;discardUI();layers.reset(); expanded=false;selecting=false;

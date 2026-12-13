@@ -87,13 +87,33 @@ try{
    await down(pen,'pen');await up(penRelease,'pen');await stable();
    assert.equal(await text(),before,'pen displacement on release must not commit');
    assert.equal((await compose()).slice(-code.length),code);
+   // Repeat the MSI trace ordering: small release, immediate new contact, then drag.
+   const bridge=await js(`(()=>new Promise(resolve=>{
+     const list=document.querySelector('#candidates'),first=list.querySelector('.cand');
+     const box=first.getBoundingClientRect(),x=box.x+box.width/2,y=box.y+box.height/2;
+     const capture=list.setPointerCapture;
+     const send=(name,id,dx,buttons)=>first.dispatchEvent(new PointerEvent(name,{bubbles:true,pointerType:'pen',pointerId:id,button:0,buttons,clientX:x+dx,clientY:y}));
+     list.setPointerCapture=()=>{};
+     try{
+       send('pointerdown',40,0,1);
+       send('pointerup',40,4,0);
+       // Both contacts in one task avoid test-runner scheduling variability.
+       send('pointerdown',41,5,1);
+       send('pointermove',41,21,1);
+       send('pointerup',41,22,0);
+     }finally{list.setPointerCapture=capture;}
+     setTimeout(()=>resolve(document.querySelector('#output').value),100);
+   }))()`);
+   assert.equal(bridge,before,'quick pen recontact followed by a drag must not commit');
+   assert.equal((await compose()).slice(-code.length),code);
    const digitKey=model.contract.keys.find(k=>k.layers?.bottomRight.legend==='1');
    await tap('CN.CTL.altGrLeft');await tap(digitKey.id);assert.equal(await text(),before);assert.equal((await compose()).slice(-code.length),code);
   }
   const i=await js("[...document.querySelectorAll('.cand')].findIndex(x=>x.textContent==='你')");
   const choice='.cand:nth-child('+(i+1)+')';
   if(mode==='variable'){
-   const pen=await loc(choice);await down(pen,'pen');await up(pen,'pen');await stable();
+   const pen=await loc(choice);await down(pen,'pen');await up(pen,'pen');
+   await until(async()=>await text()===before+'\u4f60','isolated pen tap did not commit');await stable();
   }else await click(choice);
   assert.equal(await text(),before+'你');assert.equal(await compose(),'⎵');
  }
