@@ -64,6 +64,12 @@ func newNativeCNView(root, layoutID string) (*nativeCNView, error) {
 		return nil, err
 	}
 	for i, k := range v.spec.Keys {
+		// The shared layout reserves this key for a future tray feature.
+		// Only this standalone Win32 preview uses the taskbar as a fallback.
+		if k.ID == "CN.CTL.hideToTray" && k.Action == (nativeCNAction{Kind: "command", Value: "hideToTray"}) && k.Phase1 == "deferred" {
+			v.spec.Keys[i].Action.Value = "minimizeTaskbar"
+			v.spec.Keys[i].Phase1 = "preview"
+		}
 		q := k.RectU
 		if len(q) != 4 || q[0] < 0 || q[1] < 0 || q[2] <= 0 || q[3] <= 0 || q[0]+q[2] > 18 || q[1]+q[3] > 5.5 {
 			return nil, fmt.Errorf("invalid native matrix geometry: %s", k.ID)
@@ -129,7 +135,7 @@ func (a *ui) nativeCandidateBox(i, count int) rect {
 }
 func (a *ui) nativeDown(id uint32, x, y int32) {
 	v := a.nativeCN
-	if v.contacts[id] != nil || a.preview.fault {
+	if a.autoMinimized || v.contacts[id] != nil {
 		return
 	}
 	g := &nativeCNContact{key: -1, candidate: -1, x: x, y: y, stamp: a.preview.stamp()}
@@ -147,7 +153,7 @@ func (a *ui) nativeDown(id uint32, x, y int32) {
 	}
 	for i, k := range v.spec.Keys {
 		box := a.nativeKeyBox(k)
-		if k.Phase1 == "deferred" || !inside(box, x, y) {
+		if k.Phase1 == "deferred" || !inside(box, x, y) || (a.preview.fault && k.Action.Value != "minimizeTaskbar") {
 			continue
 		}
 		g.key, g.area = i, box
@@ -292,6 +298,11 @@ func (a *ui) nativeAction(action nativeCNAction, stamp previewStamp) error {
 		return nil
 	case "command":
 		switch action.Value {
+		case "minimizeTaskbar":
+			if a.h != 0 {
+				a.minimize()
+			}
+			return nil
 		case "settings":
 			if a.h != 0 {
 				wasWide := a.o.NativeCNWide
