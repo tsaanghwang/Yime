@@ -1,0 +1,447 @@
+//go:build windows && (amd64 || arm64)
+
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/tsaanghwang/Yime/go-backend/internal/keyboardlab"
+	tk "github.com/tsaanghwang/Yime/go-backend/internal/touchkeyboard"
+)
+
+type nativeCNAction struct{ Kind, Value string }
+type nativeCNLayer struct {
+	Legend string
+	Action nativeCNAction
+	Popup  []nativeCNAction
+}
+type nativeCNKey struct {
+	ID, Legend, Phase1, DisplayRole string
+	RectU                           []float64
+	Layers                          map[string]nativeCNLayer
+	Action                          nativeCNAction
+}
+type nativeCNContract struct {
+	Keys               []nativeCNKey
+	LayerByState       map[string]map[string]string
+	LockKeyTransitions map[string]map[string]string
+}
+type nativeCNContact struct {
+	key, candidate int
+	area           rect
+	x, y           int32
+	left, used     bool
+	mod, layer     string
+	alt            bool
+	stamp          previewStamp
+	started        time.Time
+	popup          []nativeCNAction
+}
+
+const nativeCNPopupTimer = 7749
+const nativeCNPopupDelay = 420 * time.Millisecond
+
+type nativeCNView struct {
+	spec      nativeCNContract
+	codes     map[string]string
+	contacts  map[uint32]*nativeCNContact
+	latched   map[string]bool
+	lock      string
+	workWidth int
+	expanded  bool
+}
+
+func newNativeCNView(root, layoutID string) (*nativeCNView, error) {
+	raw, codes, err := keyboardlab.ReadCNPhase1(root, layoutID)
+	if err != nil {
+		return nil, err
+	}
+	v := &nativeCNView{codes: codes}
+	if err := json.Unmarshal(raw, &v.spec); err != nil {
+		return nil, err
+	}
+	for i, k := range v.spec.Keys {
+		q := k.RectU
+		if len(q) != 4 || q[0] < 0 || q[1] < 0 || q[2] <= 0 || q[3] <= 0 || q[0]+q[2] > 18 || q[1]+q[3] > 5.5 {
+			return nil, fmt.Errorf("invalid native matrix geometry: %s", k.ID)
+		}
+		for _, other := range v.spec.Keys[:i] {
+			p := other.RectU
+			if q[0] < p[0]+p[2] && p[0] < q[0]+q[2] && q[1] < p[1]+p[3] && p[1] < q[1]+q[3] {
+				return nil, fmt.Errorf("overlapping native matrix keys: %s and %s", k.ID, other.ID)
+			}
+		}
+	}
+	v.cancel()
+	return v, nil
+}
+
+func (v *nativeCNView) cancel() {
+	v.contacts = make(map[uint32]*nativeCNContact)
+	v.latched = make(map[string]bool)
+	v.lock = "unlocked"
+}
+func (v *nativeCNView) modifiers() (shift, alt bool) {
+	shift, alt = v.latched["Shift"], v.latched["AltGr"]
+	for _, g := range v.contacts {
+		if !g.left {
+			shift = shift || g.mod == "Shift"
+			alt = alt || g.mod == "AltGr"
+		}
+	}
+	return
+}
+func (v *nativeCNView) layer(shift, alt bool) string {
+	m := "plain"
+	if shift && alt {
+		m = "ShiftAndAltGr"
+	} else if shift {
+		m = "Shift"
+	} else if alt {
+		m = "AltGr"
+	}
+	return v.spec.LayerByState[v.lock][m]
+}
+
+func (a *ui) nativeBox(x, y, w, h float64) rect {
+	uY := tk.UnitMM * a.ppm
+	uX := uY
+	if a.o.NativeCNWide && a.nativeCN.workWidth > 2*a.border {
+		uX = float64(a.nativeCN.workWidth-2*a.border) / 18
+	}
+	xAt := func(v float64) int32 { return int32(a.border) + int32(math.Round(v*uX)) }
+	yAt := func(v float64) int32 { return int32(math.Round(v * uY)) }
+	return rect{xAt(x), yAt(y), xAt(x + w), yAt(y + h)}
+}
+func (a *ui) nativeKeyBox(k nativeCNKey) rect {
+	q := k.RectU
+	return a.nativeBox(q[0], q[1], q[2], q[3])
+}
+func (a *ui) nativeCandidateBox(i, count int) rect {
+	if a.nativeCN.expanded {
+		return a.nativeBox(1.5+float64(i%3)*5, float64(i/3)*.65, 5, .65)
+	}
+	w := 15 / float64(max(count, 1))
+	return a.nativeBox(1.5+float64(i)*w, 0, w, .5)
+}
+func (a *ui) nativeDown(id uint32, x, y int32) {
+	v := a.nativeCN
+	if v.contacts[id] != nil || a.preview.fault {
+		return
+	}
+	g := &nativeCNContact{key: -1, candidate: -1, x: x, y: y, stamp: a.preview.stamp()}
+	if a.preview.candidatesEnabled() {
+		n := len(a.preview.snapshot.State.Candidates)
+		for i := 0; i < n; i++ {
+			box := a.nativeCandidateBox(i, n)
+			if inside(box, x, y) {
+				g.candidate, g.area = i, box
+				v.contacts[id] = g
+				a.invalidate()
+				return
+			}
+		}
+	}
+	for i, k := range v.spec.Keys {
+		box := a.nativeKeyBox(k)
+		if k.Phase1 == "deferred" || !inside(box, x, y) {
+			continue
+		}
+		g.key, g.area = i, box
+		switch k.Action.Value {
+		case "shiftLeft", "shiftRight":
+			g.mod = "Shift"
+		case "altGrLeft", "altGrRight":
+			g.mod = "AltGr"
+		}
+		if g.mod == "" {
+			shift, alt := v.modifiers()
+			g.layer, g.alt = v.layer(shift, alt), alt
+			g.popup = k.Layers[g.layer].Popup
+			g.started = time.Now()
+			if len(g.popup) > 0 && a.h != 0 {
+				U("SetTimer").Call(a.h, nativeCNPopupTimer, 420, 0)
+			}
+			clear(v.latched)
+			for _, held := range v.contacts {
+				if held.mod != "" {
+					held.used = true
+				}
+			}
+		}
+		v.contacts[id] = g
+		a.invalidate()
+		return
+	}
+}
+func (a *ui) nativeMove(id uint32, x, y int32) {
+	if g := a.nativeCN.contacts[id]; g != nil {
+		if g.popupReady() {
+			a.invalidate()
+			return
+		}
+		if !inside(g.area, x, y) || g.candidate >= 0 && math.Hypot(float64(x-g.x), float64(y-g.y)) > 7 {
+			g.left = true
+		}
+	}
+}
+func (a *ui) nativeUp(id uint32, x, y int32) {
+	v := a.nativeCN
+	g := v.contacts[id]
+	if g == nil {
+		return
+	}
+	a.nativeMove(id, x, y)
+	delete(v.contacts, id)
+	defer a.invalidate()
+	if g.stamp != a.preview.stamp() {
+		return
+	}
+	if g.candidate >= 0 {
+		if !g.left {
+			a.nativeError(a.preview.selectCandidate(a.preview.candidate(g.candidate)))
+		} else if math.Abs(float64(x-g.x)) > 7 {
+			delta := 1
+			if x > g.x {
+				delta = -1
+			}
+			a.nativeError(a.preview.page(delta))
+		}
+		return
+	}
+	if g.popupReady() {
+		for i, p := range g.popup {
+			if inside(a.nativePopupBox(g, i), x, y) {
+				a.nativeError(a.nativeAction(p, g.stamp))
+				return
+			}
+		}
+		return
+	}
+	if g.left {
+		return
+	}
+	if g.mod != "" {
+		if !g.used {
+			v.latched[g.mod] = !v.latched[g.mod]
+		}
+		return
+	}
+	k := v.spec.Keys[g.key]
+	if k.Action.Value == "levelLock" {
+		gesture := "tap"
+		if g.alt {
+			gesture = "AltGrTap"
+		}
+		v.lock = v.spec.LockKeyTransitions[v.lock][gesture]
+		for pid, p := range v.contacts {
+			if p.mod == "" {
+				delete(v.contacts, pid)
+			}
+		}
+		return
+	}
+	action := k.Action
+	if k.Layers != nil {
+		action = k.Layers[g.layer].Action
+	}
+	a.nativeError(a.nativeAction(action, g.stamp))
+}
+
+func (g *nativeCNContact) popupReady() bool {
+	return !g.left && len(g.popup) > 0 && time.Since(g.started) >= nativeCNPopupDelay
+}
+func (a *ui) nativePopupBox(g *nativeCNContact, i int) rect {
+	q := a.nativeCN.spec.Keys[g.key].RectU
+	w := float64(len(g.popup))
+	x := math.Max(0, math.Min(18-w, q[0]+q[2]/2-w/2))
+	y := q[1] - .65
+	if y < 0 {
+		y = q[1] + q[3]
+	}
+	return a.nativeBox(x+float64(i), y, 1, .65)
+}
+func (a *ui) nativeError(err error) {
+	if err != nil {
+		a.touchMessage = err.Error()
+		return
+	}
+	a.touchMessage = ""
+}
+func (a *ui) nativeAction(action nativeCNAction, stamp previewStamp) error {
+	p, v := a.preview, a.nativeCN
+	if stamp != p.stamp() {
+		return nil
+	}
+	switch action.Kind {
+	case "encode":
+		return p.dispatch(keyboardlab.Event{Type: "input", Code: v.codes[action.Value]})
+	case "literal":
+		if p.snapshot.State.RawInput != "" {
+			return fmt.Errorf("请先确认或取消组合")
+		}
+		// The lab service intentionally accepts only ASCII literal events.
+		// As in the browser, Unicode symbols go to the isolated editor, not the coding engine.
+		if p.emit != nil {
+			return fmt.Errorf("native CN local preview refuses a host sink")
+		}
+		p.editor.insert(action.Value)
+		return nil
+	case "command":
+		switch action.Value {
+		case "settings":
+			if a.h != 0 {
+				wasWide := a.o.NativeCNWide
+				a.o.NativeCNWide = !wasWide
+				if !a.resize() {
+					a.o.NativeCNWide = wasWide
+					return fmt.Errorf("当前屏幕放不下校准键高")
+				}
+			}
+			return nil
+		case "candidateToggle":
+			v.expanded = !v.expanded
+			clear(v.contacts)
+			return nil
+		case "pageUp":
+			return p.page(-1)
+		case "pageDown":
+			return p.page(1)
+		case "space", "enter":
+			key := "Space"
+			if action.Value == "enter" {
+				key = "Enter"
+			}
+			return p.apply(tk.Output{Action: tk.Action{Type: "confirm", Key: key}, Zone: "main"}, stamp)
+		case "escape":
+			return p.dispatch(keyboardlab.Event{Type: "clear"})
+		case "backspace":
+			return p.apply(tk.Output{Action: tk.Action{Type: "backspace"}, Zone: "main"}, stamp)
+		case "selectionMode":
+			if p.navigationEnabled() {
+				a.navSelecting = !a.navSelecting
+			}
+			return nil
+		case "selectAll", "delete", "home", "end", "arrowLeft", "arrowRight":
+			keys := map[string]string{"selectAll": "SelectAll", "delete": "Delete", "home": "Home", "end": "End", "arrowLeft": "ArrowLeft", "arrowRight": "ArrowRight"}
+			return p.navigate(keys[action.Value], a.navSelecting, stamp)
+		case "tab":
+			return p.apply(tk.Output{Action: tk.Action{Type: "local", Key: "Tab"}, Zone: "main"}, stamp)
+		}
+	}
+	return nil
+}
+
+func (a *ui) drawNativeCN(dc uintptr, r rect) {
+	v, p := a.nativeCN, a.preview
+	fill(dc, r, 0x101010)
+	G("SetBkMode").Call(dc, 1)
+	old, _, _ := G("SelectObject").Call(dc, a.font)
+	defer G("SelectObject").Call(dc, old)
+	s, alt := v.modifiers()
+	layer := v.layer(s, alt)
+	txt := func(label string, b rect, c uintptr, flags uintptr) {
+		G("SetTextColor").Call(dc, c)
+		text(dc, label, b, flags|drawTextNoPrefix)
+	}
+	state := p.snapshot.State
+	for _, k := range v.spec.Keys {
+		b := a.nativeKeyBox(k)
+		face := uintptr(0x303030)
+		if k.Action.Value == "levelLock" && v.lock != "unlocked" {
+			face = 0x604332
+		}
+		fill(dc, rect{b.L + 1, b.T + 1, b.R - 1, b.B - 1}, face)
+		switch {
+		case k.Phase1 == "deferred":
+			txt(k.Legend, b, 0x777777, 0x25)
+		case k.Layers != nil:
+			for _, name := range []string{"topLeft", "bottomLeft", "bottomRight"} {
+				l := k.Layers[name]
+				label := l.Legend
+				if l.Action.Kind == "encode" && a.glyphs[l.Action.Value] != "" {
+					label = a.glyphs[l.Action.Value]
+				}
+				if name == layer || (layer == "reject" && name == "bottomLeft") {
+					if l.Action.Kind == "encode" && label != l.Legend && a.glyphFont != 0 {
+						G("SelectObject").Call(dc, a.glyphFont)
+						txt(label, b, 0xffffff, 0x25)
+						G("SelectObject").Call(dc, a.font)
+					} else {
+						txt(label, b, 0xffffff, 0x25)
+					}
+					continue
+				}
+				t := b
+				c := uintptr(0x7bc6a2)
+				if name == "bottomRight" {
+					t.L = (t.L + t.R) / 2
+					t.T = (t.T + t.B) / 2
+					c = 0xe2b681
+				} else {
+					t.R = (t.L + t.R) / 2
+					if name == "bottomLeft" {
+						t.T = (t.T + t.B) / 2
+					} else {
+						t.B = (t.T + t.B) / 2
+					}
+				}
+				if v.lock != "unlocked" {
+					c = 0x777777
+				}
+				txt(label, t, c, 0x25)
+			}
+		case k.DisplayRole == "compositionAndCandidate":
+			top, bot := b, b
+			top.B = (b.T + b.B) / 2
+			bot.T = top.B
+			txt(state.RawInput, top, 0xffffff, 0x25)
+			if len(state.Candidates) > 0 {
+				txt(state.Candidates[0].Text, bot, 0xd8f0da, 0x25)
+			}
+		case k.DisplayRole == "status":
+			msg := "Local preview"
+			if a.touchMessage != "" {
+				msg = a.touchMessage
+			}
+			if out := p.editor.display(); out != "" {
+				msg += " | " + out
+			}
+			txt(msg, b, 0xffffff, 0x25|0x8000)
+		default:
+			label := k.Legend
+			if strings.HasPrefix(label, "<i ") {
+				label = "⚙"
+			}
+			switch k.Action.Value {
+			case "levelLock":
+				label = map[string]string{"unlocked": "Level Lock", "shiftLock": "Shift Lock", "altGrLock": "AltGr Lock"}[v.lock]
+			case "candidateToggle":
+				label = "⋯"
+				if v.expanded {
+					label = "⋮⋮⋮"
+				}
+			}
+			txt(label, b, 0xffffff, 0x25)
+		}
+	}
+	for i, c := range state.Candidates {
+		b := a.nativeCandidateBox(i, len(state.Candidates))
+		fill(dc, rect{b.L + 1, b.T + 1, b.R - 1, b.B - 1}, 0x333842)
+		txt(c.Text, b, 0xffffff, 0x25|0x8000)
+	}
+	for _, g := range v.contacts {
+		if g.stamp != p.stamp() || !g.popupReady() {
+			continue
+		}
+		for i, item := range g.popup {
+			b := a.nativePopupBox(g, i)
+			fill(dc, rect{b.L + 1, b.T + 1, b.R - 1, b.B - 1}, 0x52496b)
+			txt(item.Value, b, 0xffffff, 0x25)
+		}
+	}
+}

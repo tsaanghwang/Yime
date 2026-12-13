@@ -26,6 +26,7 @@ type options struct {
 	KeySound                            string
 	WindowSizing                        string
 	TouchUI                             bool
+	NativeCN, NativeCNWide              bool
 	PenRecontactMS                      int
 	ScreenMM, ObservedMM                float64
 	Gutters, Smoke, CheckData           bool
@@ -65,6 +66,8 @@ func main() {
 	flag.BoolVar(&o.TouchUI, "touch-ui", false, "opt-in compact touchscreen view with settings and large editing controls")
 	flag.StringVar(&o.WindowSizing, "window-sizing", "auto", "auto: installed touch frontend fits the work area; fit/calibrated explicitly select display sizing")
 	flag.IntVar(&o.PenRecontactMS, "pen-recontact-ms", 0, "preview trial: suppress rapid same-pen same-key recontact; 0 disables, maximum250ms")
+	flag.BoolVar(&o.NativeCN, "native-cn-phase1", false, "opt-in Win32 CN matrix with local-only output")
+	flag.BoolVar(&o.NativeCNWide, "native-cn-wide", false, "stretch only the width of the native CN experiment")
 	flag.Parse()
 	o.GeometryExplicit = hasGeometryOptions(flag.CommandLine)
 	if e := execute(o); e != nil {
@@ -88,6 +91,12 @@ func hasGeometryOptions(flags *flag.FlagSet) bool {
 }
 
 func execute(o options) error {
+	if o.NativeCNWide && !o.NativeCN {
+		return fmt.Errorf("--native-cn-wide requires --native-cn-phase1")
+	}
+	if o.NativeCN && (!o.Preview || o.Host || o.InstalledTSF || o.OwnTSFDemo || o.Smoke || o.CheckPackage || o.CheckData || o.TouchUI || o.PenRecontactMS != 0 || o.GeometryExplicit || o.Profile != "" || o.WindowSizing != "" && o.WindowSizing != "auto") {
+		return fmt.Errorf("--native-cn-phase1 requires isolated --preview; no installed, host-input, old layout options or pen timer")
+	}
 	if o.WindowSizing != "" && o.WindowSizing != "auto" && o.WindowSizing != "fit" && o.WindowSizing != "calibrated" {
 		return fmt.Errorf("unknown window-sizing %q; use auto, fit or calibrated", o.WindowSizing)
 	}

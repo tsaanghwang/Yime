@@ -20,6 +20,15 @@ type phase1Model struct {
 	Codes    map[string]string `json:"codes"`
 }
 
+// ReadCNPhase1 uses the same pinned source and input projection checks for both renderers.
+func ReadCNPhase1(root, layoutID string) (json.RawMessage, map[string]string, error) {
+	model, err := loadCNPhase1(root, layoutID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return model.Contract, model.Codes, nil
+}
+
 func loadCNPhase1(root, layoutID string) (*phase1Model, error) {
 	read := func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(root, filepath.FromSlash(p))) }
 	const source = "yime-touch-keyboard-layout-cn-custom-matrix.json"

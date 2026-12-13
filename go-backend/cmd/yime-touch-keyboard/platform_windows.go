@@ -110,6 +110,7 @@ type ui struct {
 	focusStarted        uint32
 	touchReader         func(uintptr, uintptr) ([]touch, error)
 	preview             *preview
+	nativeCN            *nativeCNView
 	previewTouches      map[uint32]*previewGesture
 	glyphFont           uintptr
 	glyphs              map[string]string
@@ -285,6 +286,15 @@ func run(o options) error {
 		a.s.Semantic = true
 		a.s.Original = a.preview.original()
 		a.top = 300
+		if o.NativeCN {
+			a.nativeCN, err = newNativeCNView(o.Root, b.LayoutID)
+			if err != nil {
+				return err
+			}
+			a.s.Board.Bounds.Width, a.s.Board.Bounds.Height = 18, 5.5
+			a.nativeCN.workWidth = int(m.Work.R - m.Work.L)
+			a.top = 0
+		}
 		if o.TouchUI {
 			a.top = a.touchHeaderLayout().height
 		}
@@ -333,6 +343,9 @@ func run(o options) error {
 	title := "Yime desktop touch keyboard - English milestone"
 	if o.Preview {
 		title = "Yime 18u 中文受控预览（不向其他应用输入）"
+	}
+	if o.NativeCN {
+		title = "Yime Native CN Phase 1 (local preview)"
 	}
 	if o.Host {
 		title = "Yime 18u 中文宿主输入实验"
@@ -504,11 +517,18 @@ func (a *ui) cancel() {
 	a.traceInput("cancel", 0, 0, 0)
 	a.cancelGeneration++
 	a.s.Cancel()
+	if a.nativeCN != nil {
+		a.nativeCN.cancel()
+	}
 	a.navSelecting = false
 	a.owners = map[uint32]target{}
 	a.previewTouches = map[uint32]*previewGesture{}
 }
 func (a *ui) down(id uint32, x, y int32) {
+	if a.nativeCN != nil {
+		a.nativeDown(id, x, y)
+		return
+	}
 	if a.preview != nil {
 		a.previewDown(id, x, y)
 		return
@@ -534,6 +554,10 @@ func (a *ui) down(id uint32, x, y int32) {
 	a.invalidate()
 }
 func (a *ui) move(id uint32, x, y int32) {
+	if a.nativeCN != nil {
+		a.nativeMove(id, x, y)
+		return
+	}
 	if p := a.previewTouches[id]; p != nil && !p.left && !inside(p.area, x, y) {
 		p.left = true
 		if a.o.TouchUI && p.action == "candidate" {
@@ -545,6 +569,10 @@ func (a *ui) move(id uint32, x, y int32) {
 	a.s.Move(id, (float64(x)-float64(a.border))/(tk.UnitMM*a.displayPPM()), (float64(y)-float64(a.top))/(tk.UnitMM*a.displayPPM()))
 }
 func (a *ui) up(id uint32, x, y int32) {
+	if a.nativeCN != nil {
+		a.nativeUp(id, x, y)
+		return
+	}
 	if a.preview != nil {
 		a.previewUp(id, x, y)
 		return
@@ -673,6 +701,9 @@ func (a *ui) minimize() {
 
 func (a *ui) resize() bool {
 	m := currentMonitor(a.h)
+	if a.nativeCN != nil {
+		a.nativeCN.workWidth = int(m.Work.R - m.Work.L)
+	}
 	w, h, headerHeight := a.windowGeometry(a.displayPPM())
 	if w > int(m.Work.R-m.Work.L) || h > int(m.Work.B-m.Work.T) {
 		a.status = "Calibration exceeds monitor; keyboard is not fitted/scaled automatically."
@@ -713,6 +744,11 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 		a.ensureKeySound()
 		return 0
 	case 0x0113: // WM_TIMER: retry a failed startup without minimizing the window.
+		if w == nativeCNPopupTimer && a.nativeCN != nil {
+			U("KillTimer").Call(h, nativeCNPopupTimer)
+			a.invalidate()
+			return 0
+		}
 		if w == autoFocusTimer && a.follow != nil {
 			a.pollAutoFocus(time.Now())
 			return 0
@@ -766,7 +802,7 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 	case 0x0084:
 		p := point{int32(int16(l & 0xffff)), int32(int16((l >> 16) & 0xffff))}
 		U("ScreenToClient").Call(h, uintptr(unsafe.Pointer(&p)))
-		if p.Y < 26 {
+		if a.nativeCN == nil && p.Y < 26 {
 			return 2
 		}
 		return 1
@@ -1089,6 +1125,10 @@ func (a *ui) paint() {
 	G("DeleteDC").Call(mem)
 }
 func (a *ui) draw(dc uintptr, r rect) {
+	if a.nativeCN != nil {
+		a.drawNativeCN(dc, r)
+		return
+	}
 	palette := a.palette()
 	fill(dc, r, palette.background)
 	old, _, _ := G("SelectObject").Call(dc, a.font)
