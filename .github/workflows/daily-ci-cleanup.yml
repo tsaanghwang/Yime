@@ -2,8 +2,8 @@ name: Daily CI cleanup
 
 on:
   schedule:
-    # 03:23 Asia/Shanghai every day (19:23 UTC).
-    - cron: '23 19 * * *'
+    # 03:23 every Monday in Asia/Shanghai (19:23 Sunday UTC).
+    - cron: '23 19 * * 0'
   workflow_dispatch:
     inputs:
       delete:
