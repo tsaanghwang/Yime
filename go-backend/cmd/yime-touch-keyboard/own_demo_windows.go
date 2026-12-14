@@ -254,7 +254,8 @@ func (a *ui) ownDemoSmoke() error {
 			fmt.Printf("CHECKPOINT native-cn-tsf commit=%d verified-readback=true callback=%t duplicate-up-no-extra-write=true\n", n+1, a.demo.client.last.CallbackSeen)
 		}
 		if n == 0 {
-			var pending uintptr
+			const oldTouchID = 501
+			var pendingX, pendingY int32
 			if a.nativeCN != nil {
 				for _, code := range probe["variable"] {
 					if e = key(string(code)); e != nil {
@@ -265,9 +266,11 @@ func (a *ui) ownDemoSmoke() error {
 					return fmt.Errorf("native CN stale candidate fixture missing")
 				}
 				q := a.nativeCandidateBox(0, len(a.preview.snapshot.State.Candidates))
-				pending = uintptr(uint32(uint16((q.L+q.R)/2)) | uint32(uint16((q.T+q.B)/2))<<16)
-				U("SendMessageW").Call(a.h, 0x0201, 0, pending)
-				if a.nativeCN.contacts[0] == nil {
+				pendingX, pendingY = (q.L+q.R)/2, (q.T+q.B)/2
+				// Keep the stale contact on a distinct synthetic touch ID;
+				// a second mouse press cannot coexist with the same held button.
+				a.down(oldTouchID, pendingX, pendingY)
+				if a.nativeCN.contacts[oldTouchID] == nil {
 					return fmt.Errorf("native CN stale candidate press not captured")
 				}
 			}
@@ -301,7 +304,7 @@ func (a *ui) ownDemoSmoke() error {
 				return e
 			}
 			if a.nativeCN != nil {
-				U("SendMessageW").Call(a.h, 0x0202, 0, pending)
+				a.up(oldTouchID, pendingX, pendingY)
 				if len(a.preview.snapshot.State.Candidates) != 0 {
 					return fmt.Errorf("native CN restored stale candidates")
 				}

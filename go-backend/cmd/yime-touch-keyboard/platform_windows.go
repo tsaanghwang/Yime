@@ -850,11 +850,22 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 	case 0x0201, 0x0200, 0x0202:
 		extra, _, _ := U("GetMessageExtraInfo").Call()
 		if a.duplicatePromotedMouse(msg, extra) {
+			if a.o.OwnTSFDemoSmoke && a.nativeCN != nil && msg != 0x0200 {
+				fmt.Printf("TRACE native-cn-tsf mouse msg=%#x discarded as promoted input\n", msg)
+			}
 			return 0
 		}
 		x, y := int32(int16(l&0xffff)), int32(int16(l>>16))
 		if msg == 0x0201 {
+			traceRebind := a.o.OwnTSFDemoSmoke && a.nativeCN != nil && a.preview.fault
+			if traceRebind {
+				fmt.Printf("TRACE native-cn-tsf rebind mouse-down (%d,%d) prior-contact=%t\n", x, y, a.nativeCN.contacts[0] != nil)
+			}
+
 			a.down(0, x, y)
+			if traceRebind {
+				fmt.Printf("TRACE native-cn-tsf rebind captured-before-SetCapture=%t\n", a.nativeCN.contacts[0] != nil)
+			}
 			U("SetCapture").Call(h)
 		} else if msg == 0x0200 {
 			a.move(0, x, y)
