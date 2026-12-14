@@ -6,11 +6,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
-$toolchain = 'stable-i686-pc-windows-msvc'
+$toolchain = '1.97.0-i686-pc-windows-msvc'
 
 $cmakeText = Get-Content -LiteralPath (Join-Path $repoRoot 'CMakeLists.txt') -Raw
-if ($cmakeText -notmatch 'set\(Rust_TOOLCHAIN\s+"stable-i686-pc-windows-msvc"') {
-    throw 'CMake must pin Rust_TOOLCHAIN to stable-i686-pc-windows-msvc.'
+if ($cmakeText -notmatch ('set\(Rust_TOOLCHAIN\s+"{0}"' -f [regex]::Escape($toolchain))) {
+    throw "CMake must pin Rust_TOOLCHAIN to $toolchain."
 }
 if ($cmakeText -match '(?m)^\s*(include\(FetchContent\)|FetchContent_)' -or
     $cmakeText -notmatch 'add_subdirectory\([^\r\n]*third_party/corrosion') {
@@ -55,12 +55,13 @@ if ($RequireToolchain) {
         throw 'rustup.exe was not found. Check %USERPROFILE%\.cargo\bin before reinstalling Rust.'
     }
     $toolchains = @(& $rustupPath toolchain list)
-    if ($LASTEXITCODE -ne 0 -or -not ($toolchains -match '^stable-i686-pc-windows-msvc')) {
+    if ($LASTEXITCODE -ne 0 -or -not ($toolchains -match ('^{0}(?:\s|$)' -f [regex]::Escape($toolchain)))) {
         throw "Pinned i686 host toolchain is missing. Run: rustup toolchain install $toolchain --profile minimal"
     }
-    $hostLine = @(& $rustupPath run $toolchain rustc -vV) | Where-Object { $_ -like 'host:*' }
-    if ($LASTEXITCODE -ne 0 -or $hostLine -ne 'host: i686-pc-windows-msvc') {
-        throw "Pinned Rust toolchain is not an i686 host: $($hostLine -join ', ')"
+    $versionInfo = @(& $rustupPath run $toolchain rustc -vV)
+    if ($LASTEXITCODE -ne 0 -or $versionInfo -cnotcontains 'host: i686-pc-windows-msvc' -or
+        $versionInfo -cnotcontains 'release: 1.97.0') {
+        throw "Expected Rust $toolchain. Got: $($versionInfo -join ', ')"
     }
     & $rustupPath run $toolchain cargo --version
     if ($LASTEXITCODE -ne 0) { throw 'Pinned i686 host cargo could not run.' }

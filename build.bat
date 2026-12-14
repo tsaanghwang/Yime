@@ -120,7 +120,7 @@ rem cargo build in PIMELauncher\target\ is not affected; stage the output for in
 echo "Start building PIMELauncher"
 set "CARGO_TARGET_DIR="
 pushd "%ROOT_DIR%\PIMELauncher" || exit /b 1
-rustup run stable-i686-pc-windows-msvc cargo build --release --target i686-pc-windows-msvc || (
+rustup run 1.97.0-i686-pc-windows-msvc cargo build --release --target i686-pc-windows-msvc || (
 	popd
 	exit /b 1
 )

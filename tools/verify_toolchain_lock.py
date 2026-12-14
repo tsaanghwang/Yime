@@ -100,7 +100,18 @@ def verify(lock_path: Path = DEFAULT_LOCK) -> dict[str, Any]:
             raise VerificationError(f"CI no longer matches toolchain lock: {fragment}")
     if "third_party\\go-winres" not in build or "go build -mod=vendor" not in build:
         raise VerificationError("go-backend no longer builds vendored go-winres")
-    if 'Rust_TOOLCHAIN "stable-i686-pc-windows-msvc"' not in cmake:
+    rust = next(tool for tool in tools if tool["id"] == "rust_i686_host")
+    host = "1.97.0-i686-pc-windows-msvc"
+    install = f"rustup toolchain install {host} --profile minimal"
+    if (rust.get("toolchain") != host or rust["version"] != host.split("-")[0]
+            or rust.get("install") != install
+            or rust["verify"] != f"rustup run {host} rustc --version --verbose"):
+        raise VerificationError("Rust host lock must name the exact i686 release")
+    if (workflow.count(f"{install} @nonHostArgs") != 2
+            or workflow.count(f"rustup run {host} cargo --version") != 2
+            or f"rustup run {host} cargo test --verbose" not in workflow):
+        raise VerificationError("Both Windows jobs must use the locked i686 Rust host")
+    if f'Rust_TOOLCHAIN "{host}"' not in cmake:
         raise VerificationError("CMake no longer pins the i686 Rust host toolchain")
     if 'target-feature=+crt-static' not in launcher_config:
         raise VerificationError("PIMELauncher no longer statically links the Win32 CRT")

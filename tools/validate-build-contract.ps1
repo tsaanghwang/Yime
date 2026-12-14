@@ -36,8 +36,8 @@ Require-Text '.github/workflows/ci.yaml' @(
     'core-build:'
     'Install MSYS2 UCRT64 GCC for Go race detector'
     'install: mingw-w64-ucrt-x86_64-gcc'
-    'rustup toolchain install stable-i686-pc-windows-msvc --profile minimal'
-    'rustup run stable-i686-pc-windows-msvc cargo test --verbose'
+    'rustup toolchain install 1.97.0-i686-pc-windows-msvc --profile minimal'
+    'rustup run 1.97.0-i686-pc-windows-msvc cargo test --verbose'
     'Verify vendored Win32 build dependencies'
     'python .\tools\verify_vendored_build_dependencies.py'
     'Build Win32 C++ components'
@@ -56,7 +56,7 @@ Require-Text '.github/workflows/ci.yaml' @(
 
 Require-Text 'AGENTS.md' @(
     'nativeBackend.UsesBackendCandidatePaging()` must keep returning `true`'
-    'stable-i686-pc-windows-msvc'
+    '1.97.0-i686-pc-windows-msvc'
     'Do not assume a source fix is live until you verify the installed `server.exe`'
 )
 
@@ -83,7 +83,7 @@ Require-Text '.github/CODEOWNERS' @(
 )
 
 Require-Text 'CMakeLists.txt' @(
-    'Rust_TOOLCHAIN "stable-i686-pc-windows-msvc"'
+    'Rust_TOOLCHAIN "1.97.0-i686-pc-windows-msvc"'
     'add_subdirectory(${PROJECT_SOURCE_DIR}/third_party/corrosion)'
 )
 Require-Text 'PIMELauncher/.cargo/config.toml' @(
