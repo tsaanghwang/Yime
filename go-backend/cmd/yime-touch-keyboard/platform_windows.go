@@ -90,6 +90,7 @@ type ui struct {
 	follow              *focusFollower
 	autoMinimized       bool
 	autoDiagnostic      string
+	edits               editObserver
 	preferredHostMode   string
 	demo                *ownDemo
 	h                   uintptr
@@ -320,6 +321,10 @@ func run(o options) error {
 		}
 		a.showGlyphs = true
 		if o.Host {
+			a.startEditTrace()
+			if a.edits.trace != nil {
+				defer a.saveEditTrace()
+			}
 			a.initHost()
 			if o.NativeCN && o.InstalledTSF {
 				a.loseHostFocus("Waiting for the dedicated 18u TSF profile in the target document")

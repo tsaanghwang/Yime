@@ -46,6 +46,9 @@ func ValidateNativeHost() error {
 }
 
 func Dial(pid, thread uint32, window, focus uint64) (*Client, error) {
+	return DialWithTrace(pid, thread, window, focus, nil)
+}
+func DialWithTrace(pid, thread uint32, window, focus uint64, trace *Trace) (*Client, error) {
 	if err := ValidateNativeHost(); err != nil {
 		return nil, err
 	}
@@ -72,7 +75,7 @@ func Dial(pid, thread uint32, window, focus uint64) (*Client, error) {
 		syscall.CloseHandle(h)
 		return nil, errors.New("TSF server process mismatch")
 	}
-	return Bind(&pipeTransport{handle: h}, window, focus)
+	return BindWithTrace(&pipeTransport{handle: h}, window, focus, trace)
 }
 func (p *pipeTransport) transfer(buffer []byte, write bool) (uint32, error) {
 	event, _, err := eventCreate.Call(0, 1, 0, 0)

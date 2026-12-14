@@ -44,14 +44,15 @@ func (a *ui) initHost() {
 			if err != nil {
 				return hostEditNotSent{err}
 			}
-			return a.tsf.Edit(text, key, extend)
+			return a.sendEdit(text, key, extend)
 		}
 		return sendOutputTo(o, target{t.Window, t.Focus})
 	}
 	a.status = "请在目标文本区点光标，再点“绑定目标”；组合不会自动提交"
 	if a.o.InstalledTSF {
+		trace := a.edits.trace
 		a.follow = newFocusFollower(func(t hostTarget) (frontendSession, error) {
-			client, err := tsffrontend.Dial(t.Process, t.Thread, uint64(t.Window), uint64(t.Focus))
+			client, err := tsffrontend.DialWithTrace(t.Process, t.Thread, uint64(t.Window), uint64(t.Focus), trace)
 			if err != nil {
 				return nil, err
 			}
@@ -81,6 +82,7 @@ func pumpHostMessages() bool {
 	return false
 }
 func (a *ui) loseHostFocus(reason string) {
+	a.traceUI("revoke")
 	if a.follow != nil {
 		a.follow.revoke()
 	}
@@ -126,7 +128,16 @@ func (a *ui) hostSink(ticket deliveryTicket, generation uint64) {
 			o.Text = ""
 			o.Key = "Tab"
 		}
-		return a.host.deliver(ticket, id, o)
+		a.traceUI("submit")
+		err := a.host.deliver(ticket, id, o)
+		if err == nil {
+			a.traceUI("confirmed")
+		} else if a.host.blocked {
+			a.traceUI("review")
+		} else {
+			a.traceUI("not-sent")
+		}
+		return err
 	}
 }
 func (a *ui) bindHost() error {

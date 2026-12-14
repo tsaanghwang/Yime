@@ -144,6 +144,16 @@ func (a *ui) nativeCandidateBox(i, count int) rect {
 }
 func (a *ui) nativeDown(id uint32, x, y int32) {
 	v := a.nativeCN
+	if a.edits.trace != nil {
+		switch {
+		case a.hostBusy:
+			a.traceUI("busy")
+		case a.host != nil && a.host.blocked:
+			a.traceUI("paused")
+		case a.preview.fault:
+			a.traceUI("unbound")
+		}
+	}
 	if a.hostBusy || a.autoMinimized || v.contacts[id] != nil {
 		return
 	}
@@ -208,6 +218,7 @@ func (a *ui) nativeMove(id uint32, x, y int32) {
 }
 func (a *ui) nativeUp(id uint32, x, y int32) {
 	if a.hostBusy {
+		a.traceUI("busy")
 		return
 	}
 	v := a.nativeCN
@@ -218,13 +229,25 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 	a.nativeMove(id, x, y)
 	delete(v.contacts, id)
 	defer a.invalidate()
+	if a.edits.trace != nil {
+		stage := "release"
+		if g.candidate >= 0 {
+			stage = "release-candidate"
+		} else if g.key >= 0 && v.spec.Keys[g.key].Action.Value == "backspace" {
+			stage = "release-backspace"
+		}
+		a.edits.action = a.traceUI(stage)
+		defer func() { a.traceUI("end"); a.edits.action = 0 }()
+	}
 	if g.stamp != a.preview.stamp() || g.generation != a.cancelGeneration {
+		a.traceUI("stale")
 		return
 	}
 	if a.host != nil && (g.key < 0 || !a.nativeWindowControl(v.spec.Keys[g.key])) {
 		a.hostBusy = true
 		defer func() { a.hostBusy = false }()
 		if !a.validateNativeCNHost(g) {
+			a.traceUI("validation-failed")
 			return
 		}
 	}

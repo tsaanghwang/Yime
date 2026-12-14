@@ -68,7 +68,7 @@ func autoUIFixture(t *testing.T, dial func(hostTarget) (frontendSession, error))
 		if a.tsf == nil {
 			return errors.New("missing test session")
 		}
-		return a.tsf.Edit(text, key, extend)
+		return a.sendEdit(text, key, extend)
 	}
 	t.Cleanup(a.stopAutoFocus)
 	return a, current
