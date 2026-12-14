@@ -92,8 +92,8 @@ def build(output: Path, arch: str, data: Path, installed_tsf=False, native_cn_ca
           cn55_identity=False):
     if cn55_identity and not native_cn_candidate:
         raise ValueError('CN55 identity may only be used in a non-installable native CN preflight')
-    if native_cn_candidate and (not installed_tsf or arch != 'amd64'):
-        raise ValueError('native CN registered frontend preflight is x64 installed-TSF code only')
+    if native_cn_candidate and (not installed_tsf or (arch != 'amd64' and not cn55_identity)):
+        raise ValueError('native CN preflight requires installed-TSF; ARM64 requires the isolated CN55 identity')
     if arch not in ('amd64', 'arm64'):
         raise ValueError('desktop frontend requires amd64 or arm64')
     env = build_environment(arch)
@@ -192,7 +192,8 @@ def build(output: Path, arch: str, data: Path, installed_tsf=False, native_cn_ca
                         registrationExecuted=False, userMachineExecutionApproved=False,
                         sideBySideIdentityVerified=False)
     if cn55_identity:
-        candidate = json.loads((ROOT / 'tools/yimecore/18u-cn55-acceptance-product.json').read_text(encoding='utf-8'))
+        suffix = '-arm64' if arch == 'arm64' else ''
+        candidate = json.loads((ROOT / f'tools/yimecore/18u-cn55-acceptance-product{suffix}.json').read_text(encoding='utf-8'))
         identity = candidate['identity']
         manifest.update(scope='native-cn55-side-by-side-identity-preflight-only',
                         frontendProtocol={'version': 2, 'pipePrefix': identity['frontend_pipe_prefix']},

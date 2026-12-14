@@ -98,7 +98,7 @@ func NewProduction(root, data string) (*Service, error) {
 	case "amd64":
 		descriptor, architecture = installed18uidentity.DescriptorX64, "x64"
 	case "arm64":
-		descriptor, architecture = "18u-touch-product-arm64.json", "arm64"
+		descriptor, architecture = installed18uidentity.DescriptorARM64, "arm64"
 	default:
 		return nil, errors.New("unsupported dedicated broker architecture")
 	}

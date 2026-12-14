@@ -1,0 +1,32 @@
+{
+  "schema_version": "yimecore-18u-touch-product-v1",
+  "version": "0.1.0-cn55-acceptance-preflight",
+  "display_name": "\u97f3\u5143\u62fc\u97f3\u00b75.5u\u5bbf\u4e3b\u9a8c\u6536",
+  "installable": false,
+  "identity": {
+    "product_key": "YimeCore18uCN55Acceptance",
+    "clsid": "{472EA1E7-8FD6-473B-A85B-92B6A626C868}",
+    "profile": "{A941AB87-7D9E-4669-8889-82EF5F562EFA}",
+    "language_id": "0804",
+    "state_directory": "YimeCore 18u CN55 Acceptance",
+    "install_directory": "YimeCore 18u CN55 Acceptance",
+    "endpoint_family": "YimeBroker.18uCN55Acceptance.v1",
+    "frontend_pipe_prefix": "Yime18u.CN55Acceptance.Frontend.v2.",
+    "package_product": "yimecore-18u-cn55-acceptance",
+    "model_source_id": "yimecore-18u-cn-variable-v1"
+  },
+  "scope": {
+    "architecture": "arm64",
+    "language": "CN",
+    "mode": "variable",
+    "persistent_learning": false,
+    "registration_validated": false,
+    "user_machine_execution_approved": false
+  },
+  "data": {
+    "projection": "prototypes/touch-terminal/encoding/manual_key_layout.json",
+    "layout_sha256": "995f1a74f129249febbd09ca11a8266f6e0c94bac8c05c57754859fc3be3349c",
+    "dictionary_sha256": "43a74f4e47c7100f222a744f487762f1c31222c5f80b9a34fd24cbebc7e96353",
+    "standard_index_fallback": false
+  }
+}
