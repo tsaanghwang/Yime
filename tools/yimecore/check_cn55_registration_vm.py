@@ -155,6 +155,7 @@ def cycle(root):
     tool = root/'x64/Yime18uProductRegistration.exe'
     dll = root/'x64/YimeTextService18u.dll'
     old = load_json(ROOT/'tools/yimecore'/PRODUCTION_DESCRIPTOR)['identity']['clsid']
+    identity = load_json(ROOT/'tools/yimecore'/PRODUCT_DESCRIPTOR)['identity']
     before = foreign_and_default(old)
     def call(op, with_dll=False, allow_failure=False):
         r = subprocess.run([str(tool),op]+([str(dll)] if with_dll else []),
@@ -169,13 +170,25 @@ def cycle(root):
         call('register', True)
         require('owned=true' in call('check-owned', True)[1], 'new registration is not exactly owned')
         _, status = call('status')
-        require('com_registered=true' in status and 'tip_registered=true' in status and 'profile_count=1' in status, 'registered identity not visible')
+        # The installer already required a complete persistent shape. A fresh
+        # API enumeration can lag (profile_count=0); verify the exact owned leaf.
+        leaf = '\\'.join((r'SOFTWARE\Microsoft\CTF\TIP', identity['clsid'],
+                          'LanguageProfile', '0x00000804', identity['profile']))
+        persisted_profile = snapshot_tree(winreg.HKEY_LOCAL_MACHINE, leaf, winreg.KEY_WOW64_64KEY)
+        require('com_registered=true' in status and 'tip_registered=true' in status
+                and persisted_profile is not None, 'registered persistent identity not visible')
+        print('Registered status: ' + ' '.join(x for x in status.splitlines() if x.startswith('profile_count=')), flush=True)
         require(foreign_and_default(old)==before, 'old identity or default changed during register')
         print('PASS: new registration is owned and old identity/default are unchanged', flush=True)
     finally:
         # If registration partially failed, only the existing proved-ownership
         # remover may act. Never scan for or delete any foreign registry key.
         if call('verify-absent', allow_failure=True)[0] != 0:
+            _, tip = call('unregister-tip', True)
+            require('tip_removal_complete=true' in tip and 'com_retained=true' in tip,
+                    'first rollback phase did not attest TIP removal and COM retention')
+            print('PASS: first rollback phase removed TIP and retained COM', flush=True)
+            # A fresh process still enforces final API absence before deleting COM.
             call('unregister', True)
         status = call('verify-absent')[1]
         require(all(s in status for s in ('com_registered=false','tip_registered=false',
