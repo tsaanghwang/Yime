@@ -102,6 +102,22 @@ bool cn55VMRootAllows(const wchar_t* dll) noexcept {
     } catch (...) { return false; }
 }
 #endif
+#ifdef YIME_CN55_MYCOMPUTER_REGISTRATION
+bool cn55MyComputerRootAllows(const wchar_t* dll) noexcept {
+    // Independent x64 acceptance build, not an installer. All mutation also
+    // needs elevation, installed manifest/file proof and exact ownership.
+    constexpr wchar_t expected[] =
+        LR"(C:\Program Files\YimeCore 18u CN55 Acceptance\x64\YimeTextService18u.dll)";
+    wchar_t machine[MAX_COMPUTERNAME_LENGTH + 1]{};
+    DWORD size = static_cast<DWORD>(std::size(machine));
+    wchar_t own[32768]{};
+    const DWORD length = GetModuleFileNameW(nullptr, own, static_cast<DWORD>(std::size(own)));
+    constexpr wchar_t registrar[] =
+        LR"(C:\Program Files\YimeCore 18u CN55 Acceptance\x64\Yime18uProductRegistration.exe)";
+    return dll && GetComputerNameW(machine, &size) && _wcsicmp(machine, L"MyComputer") == 0 &&
+        length && length < std::size(own) && _wcsicmp(own, registrar) == 0 && _wcsicmp(dll, expected) == 0;
+}
+#endif
 void productNativeGate() {
     GUID clsid{}, profile{};
     productRequire(CLSIDFromString(YIME_WIDE_LITERAL(YIME_TOUCH_CLSID_TEXT),&clsid));
@@ -445,14 +461,19 @@ int wmain(int argc,wchar_t** argv) {
     if (operation==yime18ureg::Operation::Invalid) return 2;
 #ifdef YIME_CN55_ACCEPTANCE
     if (operation!=yime18ureg::Operation::Status && operation!=yime18ureg::Operation::VerifyAbsent) {
-#ifndef YIME_CN55_VM_REGISTRATION
-        std::wcerr << L"CN55 acceptance preflight is read-only\n";
-        return 2;
-#else
+#if defined(YIME_CN55_MYCOMPUTER_REGISTRATION)
+        if (!cn55MyComputerRootAllows(argv[2])) {
+            std::wcerr << L"CN55 registration requires MyComputer and the protected acceptance directory\n";
+            return 2;
+        }
+#elif defined(YIME_CN55_VM_REGISTRATION)
         if (!cn55VMRootAllows(argv[2])) {
             std::wcerr << L"CN55 registration is restricted to its hosted validation sandbox\n";
             return 2;
         }
+#else
+        std::wcerr << L"CN55 acceptance preflight is read-only\n";
+        return 2;
 #endif
     }
 #endif
