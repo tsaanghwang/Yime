@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/tsaanghwang/Yime/go-backend/internal/keyboardlab"
@@ -464,7 +465,11 @@ func (a *ui) drawNativeCN(dc uintptr, r rect) {
 					label = "⋮⋮⋮"
 				}
 			}
-			nativeDrawCaption(dc, label, b, 0xffffff, captionFont, a.font)
+			if k.Action.Value == "pageUp" || k.Action.Value == "pageDown" {
+				nativeDrawCaptionBlock(dc, strings.Replace(label, " ", "\n", 1), b, 0xffffff, captionFont, a.font, true)
+			} else {
+				nativeDrawCaption(dc, label, b, 0xffffff, captionFont, a.font)
+			}
 		}
 	}
 	for i, c := range state.Candidates {

@@ -258,3 +258,29 @@ func TestNativeCNKeycapsRenderCenteredLayers(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeCNPagingPositionAndDirection(t *testing.T) {
+	a := nativeCNFixture(t)
+	ux, uy := nativePoint(t, a, "CN.CTL.pageUp")
+	dx, dy := nativePoint(t, a, "CN.CTL.pageDown")
+	if ux >= dx || uy != dy {
+		t.Fatal("Page Up must be to the left of Page Down on the same row")
+	}
+	if err := a.preview.dispatch(keyboardlab.Event{Type: "input", Code: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if !a.preview.snapshot.State.HasNext || a.preview.snapshot.State.HasPrevious {
+		t.Fatal("expected first page of multipage candidates")
+	}
+	before := a.preview.snapshot.State.Candidates[0].Text
+	a.down(1, dx, dy)
+	a.up(1, dx, dy)
+	if !a.preview.snapshot.State.HasPrevious || a.preview.snapshot.State.Candidates[0].Text == before {
+		t.Fatal("the right paging key did not advance candidates")
+	}
+	a.down(1, ux, uy)
+	a.up(1, ux, uy)
+	if a.preview.snapshot.State.HasPrevious || a.preview.snapshot.State.Candidates[0].Text != before {
+		t.Fatal("the left paging key did not return to the original page")
+	}
+}

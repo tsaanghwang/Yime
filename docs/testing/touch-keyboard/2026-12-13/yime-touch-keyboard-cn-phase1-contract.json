@@ -3,7 +3,7 @@
   "status": "preview-contract-not-runtime",
   "geometrySource": {
     "file": "yime-touch-keyboard-layout-cn-custom-matrix.json",
-    "sha256": "9e6e904d06d05f7f366d95dab51a9b460c90b89f25e1f0f8bde7a98365d6a431",
+    "sha256": "cc60d851a68c7280e4d85374378a61bc0a3dcbc9ad3be82b951a16f97d39edb2",
     "boundsU": [
       18,
       5.5
@@ -2622,11 +2622,11 @@
         1,
         1
       ],
-      "id": "CN.CTL.pageDown",
-      "legend": "Page Down",
+      "id": "CN.CTL.pageUp",
+      "legend": "Page Up",
       "action": {
         "kind": "command",
-        "value": "pageDown"
+        "value": "pageUp"
       },
       "phase1": "preview"
     },
@@ -2641,11 +2641,11 @@
         1,
         1
       ],
-      "id": "CN.CTL.pageUp",
-      "legend": "Page Up",
+      "id": "CN.CTL.pageDown",
+      "legend": "Page Down",
       "action": {
         "kind": "command",
-        "value": "pageUp"
+        "value": "pageDown"
       },
       "phase1": "preview"
     },

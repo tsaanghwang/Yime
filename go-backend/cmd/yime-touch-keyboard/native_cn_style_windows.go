@@ -74,19 +74,30 @@ func nativeDrawCap(dc uintptr, b rect, rgb uint32, unit float64) {
 }
 
 func nativeDrawCaption(dc uintptr, label string, b rect, rgb uint32, preferred, fallback uintptr) {
+	nativeDrawCaptionBlock(dc, label, b, rgb, preferred, fallback, false)
+}
+
+func nativeDrawCaptionBlock(dc uintptr, label string, b rect, rgb uint32, preferred, fallback uintptr, stacked bool) {
 	if label == "" {
 		return
 	}
 	b.L, b.R = b.L+3, b.R-3
-	flags := uintptr(0x25) | drawTextNoPrefix
+	flags := uintptr(0x25) | drawTextNoPrefix // centered single line
+	if stacked {
+		flags = 0x1 | drawTextNoPrefix // center each line; position the full block below
+	}
+	v := utf16.Encode([]rune(label))
+	measure := func() rect {
+		m := rect{}
+		U("DrawTextW").Call(dc, uintptr(unsafe.Pointer(&v[0])), uintptr(len(v)), uintptr(unsafe.Pointer(&m)), (flags&^0x4)|0x400)
+		return m
+	}
 	initial, _, _ := G("GetCurrentObject").Call(dc, 6) // OBJ_FONT
 	defer G("SelectObject").Call(dc, initial)
 	if preferred != 0 {
 		G("SelectObject").Call(dc, preferred)
-		v := utf16.Encode([]rune(label))
-		measure := rect{}
-		U("DrawTextW").Call(dc, uintptr(unsafe.Pointer(&v[0])), uintptr(len(v)), uintptr(unsafe.Pointer(&measure)), 0x420|drawTextNoPrefix)
-		if measure.R > b.R-b.L || measure.B > b.B-b.T {
+		m := measure()
+		if m.R > b.R-b.L || m.B > b.B-b.T {
 			if fallback != 0 {
 				G("SelectObject").Call(dc, fallback)
 			}
@@ -95,5 +106,10 @@ func nativeDrawCaption(dc uintptr, label string, b rect, rgb uint32, preferred, 
 		G("SelectObject").Call(dc, fallback)
 	}
 	G("SetTextColor").Call(dc, nativeBGR(rgb))
-	text(dc, label, b, flags|0x8000)
+	if stacked {
+		b.T += max(0, (b.B-b.T-measure().B)/2)
+	} else {
+		flags |= 0x8000
+	}
+	text(dc, label, b, flags)
 }
