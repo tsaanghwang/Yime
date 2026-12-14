@@ -82,6 +82,26 @@ std::wstring productDll(const wchar_t* path, bool requireSibling) {
     if (requireSibling && _wcsicmp(normalized.c_str(), expected.c_str())) throw ProductError{E_INVALIDARG};
     return normalized.native();
 }
+#ifdef YIME_CN55_VM_REGISTRATION
+// A harness guard, not an authorization mechanism, on top of the existing
+// installation proof, exact ownership, native architecture and admin checks.
+bool cn55VMRootAllows(const wchar_t* dll) noexcept {
+    try {
+        auto env = [](const wchar_t* key) -> std::wstring {
+            wchar_t value[4096]{};
+            const DWORD n = GetEnvironmentVariableW(key, value, static_cast<DWORD>(std::size(value)));
+            return n && n < std::size(value) ? std::wstring(value, n) : L"";
+        };
+        if (!dll || env(L"GITHUB_ACTIONS") != L"true" || env(L"RUNNER_ENVIRONMENT") != L"github-hosted" ||
+            env(L"GITHUB_REPOSITORY") != L"tsaanghwang/Yime" ||
+            env(L"GITHUB_REF") != L"refs/heads/validation/cn55-registration-20261214") return false;
+        const std::filesystem::path temp(env(L"RUNNER_TEMP")), actual(dll);
+        if (!temp.is_absolute() || !actual.is_absolute()) return false;
+        const auto expected = temp / L"YimeCore 18u CN55 Acceptance" / L"x64" / L"YimeTextService18u.dll";
+        return _wcsicmp(actual.lexically_normal().c_str(), expected.lexically_normal().c_str()) == 0;
+    } catch (...) { return false; }
+}
+#endif
 void productNativeGate() {
     GUID clsid{}, profile{};
     productRequire(CLSIDFromString(YIME_WIDE_LITERAL(YIME_TOUCH_CLSID_TEXT),&clsid));
@@ -424,10 +444,16 @@ int wmain(int argc,wchar_t** argv) {
     const auto operation=yime18ureg::Parse(argc,argc>1?argv[1]:nullptr);
     if (operation==yime18ureg::Operation::Invalid) return 2;
 #ifdef YIME_CN55_ACCEPTANCE
-    // This preflight build can attest absence but cannot register or remove.
     if (operation!=yime18ureg::Operation::Status && operation!=yime18ureg::Operation::VerifyAbsent) {
+#ifndef YIME_CN55_VM_REGISTRATION
         std::wcerr << L"CN55 acceptance preflight is read-only\n";
         return 2;
+#else
+        if (!cn55VMRootAllows(argv[2])) {
+            std::wcerr << L"CN55 registration is restricted to its hosted validation sandbox\n";
+            return 2;
+        }
+#endif
     }
 #endif
     HRESULT result=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
