@@ -3,7 +3,7 @@
   "status": "preview-contract-not-runtime",
   "geometrySource": {
     "file": "yime-touch-keyboard-layout-cn-custom-matrix.json",
-    "sha256": "cc60d851a68c7280e4d85374378a61bc0a3dcbc9ad3be82b951a16f97d39edb2",
+    "sha256": "7622e38dab7fc7c559408b35865c7bbeb375ef49fe9661ba0d1cf90f4b38f663",
     "boundsU": [
       18,
       5.5
@@ -321,7 +321,7 @@
         1,
         1
       ],
-      "id": "CN.SOUND.N11",
+      "id": "CN.SOUND.N10",
       "layers": {
         "topLeft": {
           "legend": "\"",
@@ -331,10 +331,10 @@
           }
         },
         "bottomLeft": {
-          "legend": "N11",
+          "legend": "N10",
           "action": {
             "kind": "encode",
-            "value": "N11"
+            "value": "N10"
           }
         },
         "bottomRight": {
@@ -962,7 +962,7 @@
         1,
         1
       ],
-      "id": "CN.SOUND.N10",
+      "id": "CN.SOUND.N11",
       "layers": {
         "topLeft": {
           "legend": "*",
@@ -972,10 +972,10 @@
           }
         },
         "bottomLeft": {
-          "legend": "N10",
+          "legend": "N11",
           "action": {
             "kind": "encode",
-            "value": "N10"
+            "value": "N11"
           }
         },
         "bottomRight": {
