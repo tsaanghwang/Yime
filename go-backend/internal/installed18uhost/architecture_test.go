@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tsaanghwang/Yime/go-backend/internal/installed18uidentity"
 )
 
 func TestInstallationArchitectureAndLegacyDescriptorRefusedBeforeStart(t *testing.T) {
@@ -25,9 +27,9 @@ func TestInstallationArchitectureAndLegacyDescriptorRefusedBeforeStart(t *testin
 			if err := json.Unmarshal(raw, &m); err != nil {
 				t.Fatal(err)
 			}
-			foreignDir, foreignDescriptor := "arm64", "18u-touch-product-arm64.json"
+			foreignDir, foreignDescriptor := "arm64", installed18uidentity.DescriptorARM64
 			if NativeDirectory == foreignDir {
-				foreignDir, foreignDescriptor = "x64", "18u-touch-product.json"
+				foreignDir, foreignDescriptor = "x64", installed18uidentity.DescriptorX64
 			}
 			switch kind {
 			case "foreign-architecture":

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsaanghwang/Yime/go-backend/input_methods/yime/yimebroker"
+	"github.com/tsaanghwang/Yime/go-backend/internal/installed18uidentity"
 	"github.com/tsaanghwang/Yime/go-backend/internal/keyboardlab"
 )
 
@@ -18,9 +19,9 @@ func productionDescriptorFixture(t *testing.T) (name, otherName string, raw, oth
 	t.Helper()
 	switch runtime.GOARCH {
 	case "amd64":
-		name, otherName = "18u-touch-product.json", "18u-touch-product-arm64.json"
+		name, otherName = installed18uidentity.DescriptorX64, installed18uidentity.DescriptorARM64
 	case "arm64":
-		name, otherName = "18u-touch-product-arm64.json", "18u-touch-product.json"
+		name, otherName = installed18uidentity.DescriptorARM64, installed18uidentity.DescriptorX64
 	default:
 		t.Skip("production descriptor requires amd64 or arm64")
 	}
@@ -73,6 +74,19 @@ func TestNewProductionArchitectureDescriptor(t *testing.T) {
 
 func TestNewProductionRejectsDescriptorMismatch(t *testing.T) {
 	name, otherName, raw, other := productionDescriptorFixture(t)
+	// Use an actual same-architecture descriptor from the other build.
+	// Even renamed to the selected filename it cannot authorize the broker.
+	otherBuild := "18u-cn55-acceptance-product"
+	if installed18uidentity.Acceptance {
+		otherBuild = "18u-touch-product"
+	}
+	if runtime.GOARCH == "arm64" {
+		otherBuild += "-arm64"
+	}
+	wrongProduct, err := os.ReadFile(filepath.Join("../../../tools/yimecore", otherBuild+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		name, section, field string
 		value                any
@@ -116,6 +130,7 @@ func TestNewProductionRejectsDescriptorMismatch(t *testing.T) {
 		files map[string][]byte
 	}{
 		{"missing", nil},
+		{"other_build_renamed", map[string][]byte{name: wrongProduct}},
 		{"malformed", map[string][]byte{name: []byte("{")}},
 		{"other_architecture_only", map[string][]byte{otherName: other}},
 		{"other_architecture_renamed", map[string][]byte{name: other}},
