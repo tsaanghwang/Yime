@@ -47,7 +47,21 @@ try {
         try {$null=& $entry @shared -Operation Cleanup}
         catch {
             try {$null=& $entry @shared -Operation Withdraw}
-            catch {Write-Warning ('Owned lifecycle teardown could not be attested: '+$_.Exception.Message)}
+            catch {
+                Write-Warning ('Unified teardown did not complete: '+$_.Exception.Message)
+                # Last-resort VM-only cleanup uses the already guarded registrar,
+                # never manual registry/file deletion. Preserve the failed result.
+                $tool=Join-Path $root 'x64/Yime18uProductRegistration.exe'
+                if(Test-Path -LiteralPath $tool){
+                    $owner=& $tool check-owned $dll 2>$null
+                    if($LASTEXITCODE -eq 0 -and ($owner -join ' ') -match 'owned=true'){
+                        $null=& $tool unregister-tip $dll 2>$null
+                        if($LASTEXITCODE -eq 0){$null=& $tool unregister $dll 2>$null}
+                        $null=& $tool verify-absent 2>$null
+                        if($LASTEXITCODE -eq 0){Write-Output 'Fallback verified registration absent; unified test remains failed'}
+                    }
+                }
+            }
         }
     }
 }

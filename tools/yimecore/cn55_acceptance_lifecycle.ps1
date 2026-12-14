@@ -178,7 +178,7 @@ foreach($a in @($exe,$dll)){
     Assert-Protected $a
     Assert-File $a $files[$a.Substring($root.Length+1).Replace('\','/')]
 }
-if((Attached-Windows).Count -gt 0){throw 'Close the acceptance keyboard itself first; other apps can remain open'}
+if(@(Attached-Windows).Count -gt 0){throw 'Close the acceptance keyboard itself first; other apps can remain open'}
 if($Operation -eq 'Withdraw'){
     if((Registrar 'check-owned' -WithDll) -notmatch 'owned=true'){throw 'Ownership unknown'}
     $state=Registrar 'status'
