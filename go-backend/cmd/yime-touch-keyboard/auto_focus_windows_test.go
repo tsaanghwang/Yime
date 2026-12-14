@@ -22,7 +22,7 @@ type autoUITestSession struct {
 	mu                      sync.Mutex
 	statusErr, editErr      error
 	statuses, edits, closes int
-	texts                   []string
+	texts, keys             []string
 }
 
 func (s *autoUITestSession) Status() error {
@@ -36,6 +36,7 @@ func (s *autoUITestSession) Edit(text, key string, extend bool) error {
 	defer s.mu.Unlock()
 	s.edits++
 	s.texts = append(s.texts, text)
+	s.keys = append(s.keys, key)
 	return s.editErr
 }
 func (s *autoUITestSession) Close() error { s.mu.Lock(); defer s.mu.Unlock(); s.closes++; return nil }
@@ -198,6 +199,59 @@ func TestAutoFocusUnknownSurvivesSwitchSuspendAndAutomaticDiscovery(t *testing.T
 	_, edits, _ = second.counts()
 	if edits != 0 || a.host.blocked || a.preview.snapshot.State.RawInput != "" {
 		t.Fatal("acknowledgement replayed or restored old composition")
+	}
+}
+
+func TestAutoFocusBackspaceThenUnknownNeverReplaysAndFreshInputResumes(t *testing.T) {
+	first, second := &autoUITestSession{}, &autoUITestSession{}
+	next := frontendSession(first)
+	a, _ := autoUIFixture(t, func(hostTarget) (frontendSession, error) { return next, nil })
+	now := time.Now()
+	settleAutoUI(t, a, now, func() bool { return a.tsf == first })
+	press := func() error {
+		return a.preview.apply(tk.Output{Action: tk.Action{Type: "backspace"}, Zone: "main"}, a.preview.stamp())
+	}
+	for i := 0; i < 2; i++ {
+		if err := press(); err != nil || a.host.blocked || a.preview.fault {
+			t.Fatalf("acknowledged Backspace %d blocked input: %v", i+1, err)
+		}
+	}
+	first.mu.Lock()
+	first.editErr = errors.New("synthetic missing Backspace receipt")
+	first.mu.Unlock()
+	if err := press(); err == nil || !a.host.blocked || !a.preview.fault {
+		t.Fatal("unconfirmed Backspace did not pause editing")
+	}
+	if err := press(); err == nil {
+		t.Fatal("another Backspace was permitted while paused")
+	}
+	first.mu.Lock()
+	firstKeys := append([]string(nil), first.keys...)
+	first.mu.Unlock()
+	if fmt.Sprint(firstKeys) != "[Backspace Backspace Backspace]" {
+		t.Fatalf("wrong route or duplicate old operation: %v", firstKeys)
+	}
+
+	next = second
+	a.pollAutoFocus(now.Add(time.Second))
+	if a.tsf == second || !a.host.blocked {
+		t.Fatal("automatic polling cleared uncertainty")
+	}
+	if err := a.bindHost(); err != nil {
+		t.Fatal(err)
+	}
+	settleAutoUI(t, a, now.Add(2*time.Second), func() bool { return a.tsf == second })
+	if _, edits, _ := second.counts(); edits != 0 || a.host.blocked {
+		t.Fatal("review replayed a Backspace")
+	}
+	previewAction(t, a.preview, "input", "a", "")
+	if err := a.preview.selectCandidate(a.preview.candidate(0)); err != nil {
+		t.Fatal(err)
+	}
+	second.mu.Lock()
+	defer second.mu.Unlock()
+	if second.edits != 1 || second.keys[0] != "" || second.texts[0] == "" {
+		t.Fatal("fresh text, not an old deletion, must be delivered exactly once")
 	}
 }
 

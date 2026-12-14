@@ -42,6 +42,7 @@ public:
     STDMETHODIMP_(ULONG) Release() override { return --refs; }
 };
 struct ShiftObservation { LONG requested, moved; };
+struct WriteObservation { LONG first, last, replacementUnits; };
 struct Memory {
     std::wstring text; LONG first=0, last=0; TfActiveSelEnd active=TF_AE_END;
     HRESULT write=S_OK, read=S_OK, shiftStart=S_OK, shiftEnd=S_OK, collapse=S_OK;
@@ -49,6 +50,8 @@ struct Memory {
     ULONG maxRead=std::numeric_limits<ULONG>::max();
     unsigned writes=0,selections=0,writeCalls=0,readCalls=0,collapseCalls=0,failCollapseCall=0;
     std::vector<ShiftObservation> startShifts,endShifts;
+    std::vector<WriteObservation> writeRanges;
+    bool ignoreRangeExtension=false,discardDeletion=false;
     std::function<void()> afterWrite;
 };
 class Range final : public FakeCom<ITfRange> {
@@ -58,6 +61,8 @@ public:
     STDMETHODIMP_(ULONG) Release() override { ULONG n=--refs; if(!n)delete this; return n; }
     STDMETHODIMP SetText(TfEditCookie cookie,DWORD,const WCHAR* value,LONG n) override {
         check(cookie==73,"write cookie"); ++m.writeCalls;if(FAILED(m.write))return m.write;
+        m.writeRanges.push_back({first,last,n});
+        if(n==0 && m.discardDeletion)return S_OK;
         m.text.replace(first,last-first,value,n);last=first+n;++m.writes;if(m.afterWrite)m.afterWrite();return S_OK;
     }
     STDMETHODIMP GetText(TfEditCookie,DWORD,WCHAR* out,ULONG max,ULONG* count) override {
@@ -84,7 +89,9 @@ public:
         m.endShifts.push_back({n,*moved});last=next;first=std::min(first,last);return S_OK;
     }
     LONG edge(ITfRange* other,TfAnchor a) { auto* r=static_cast<Range*>(other);return a==TF_ANCHOR_START?r->first:r->last; }
-    STDMETHODIMP ShiftStartToRange(TfEditCookie,ITfRange* other,TfAnchor a) override {first=edge(other,a);last=std::max(first,last);return S_OK;}
+    STDMETHODIMP ShiftStartToRange(TfEditCookie,ITfRange* other,TfAnchor a) override {
+        if(!m.ignoreRangeExtension){first=edge(other,a);last=std::max(first,last);}return S_OK;
+    }
     STDMETHODIMP ShiftEndToRange(TfEditCookie,ITfRange* other,TfAnchor a) override {last=edge(other,a);first=std::min(first,last);return S_OK;}
     STDMETHODIMP CompareStart(TfEditCookie,ITfRange* other,TfAnchor a,LONG* order) override {*order=first-edge(other,a);return S_OK;}
     STDMETHODIMP IsEmpty(TfEditCookie,BOOL* out) override {*out=first==last;return S_OK;}
@@ -733,6 +740,60 @@ void dispatcherDeleteFailuresStayUnknown() {
         check(!f.context.pending && f.m.writeCalls==1,"old identity cannot replay an uncertain deletion after reconnect");
     }
 }
+void dispatcherDeleteReadbackAndRecovery() {
+    // These are synthetic host behaviors, not a reproduction of Electron.
+    // In each case the TSF methods accept the request; only host readback can
+    // distinguish a lost range from an accepted but unapplied deletion.
+    enum class Host { Apply, EmptyRange, DiscardDelete };
+    for(const auto behavior:{Host::Apply,Host::EmptyRange,Host::DiscardDelete}) {
+        for(const bool selected:{false,true}) {
+            DispatcherFixture f;
+            f.context.synchronousEdit=true;
+            f.m.text=L"\x6d4b\x8bd5"; // two committed Chinese BMP characters
+            f.m.first=selected?1:2;f.m.last=2;
+            f.m.ignoreRangeExtension=behavior==Host::EmptyRange;
+            f.m.discardDeletion=behavior==Host::DiscardDelete;
+            f.bind();
+            const auto generation=f.boundGeneration;
+            f.backspace();f.endpoint->tick();f.expect("applied",true,2);
+            const bool collapsed=!selected && behavior==Host::EmptyRange;
+            const bool applied=behavior!=Host::DiscardDelete && !collapsed;
+            check(f.m.writeRanges.size()==1 &&
+                f.m.writeRanges[0].first==(collapsed?2:1) &&
+                f.m.writeRanges[0].last==2 && f.m.writeRanges[0].replacementUnits==0,
+                "capture the final range independently of edge movement");
+            if(!selected) {
+                check(f.m.startShifts.size()==2 && f.m.startShifts.back().moved==-1,
+                    "edge moves even when final range is empty");
+            } else {
+                check(f.m.startShifts.empty(),"a selection bypasses range construction");
+            }
+            check(f.m.text==(applied?L"\x6d4b":L"\x6d4b\x8bd5"),
+                "successful edit reply alone is not independent host readback");
+            f.endpoint->tick();
+            check(f.m.writeRanges.size()==1,"successful callback is not replayed");
+            f.edit();f.endpoint->tick();f.expect("applied",true,3);
+            check(f.endpoint->identity.generation==generation && f.m.writeRanges.size()==2 &&
+                f.m.text==(applied?L"\x6d4b" L"new":collapsed?L"\x6d4b\x8bd5" L"new":L"\x6d4b" L"new" L"\x8bd5"),
+                "new user input after a deletion is written once");
+        }
+    }
+    DispatcherFixture sequence;
+    sequence.context.synchronousEdit=true;
+    sequence.m.text=L"\x6d4b\x8bd5";
+    sequence.m.first=sequence.m.last=2;
+    sequence.bind();
+    for(uint64_t id=2;id<=5;++id) {
+        sequence.backspace();sequence.endpoint->tick();sequence.expect("applied",true,id);
+        check(sequence.m.text.size()==(id==2?1U:0U),"repeated deletion stops at document start");
+    }
+    check(sequence.m.writeRanges.size()==4 && sequence.m.writeRanges[2].first==0 &&
+        sequence.m.writeRanges[2].last==0 && sequence.m.writeRanges[3].first==0 &&
+        sequence.m.writeRanges[3].last==0,"boundary no-ops do not delete prior text twice");
+    sequence.edit();sequence.endpoint->tick();sequence.expect("applied",true,6);
+    check(sequence.m.text==L"new" && sequence.m.writeRanges.size()==5,"typing works after repeated boundary no-ops");
+}
+
 void dispatcherDiagnosticsPreserveV2() {
     resetDiagnostics();DispatcherFixture f;f.m.text=L"AB";f.m.first=f.m.last=2;f.bind();
     f.endpoint->lease->diagnostic.enabled=true;f.endpoint->lease->diagnostic.sink=captureDiagnostic;
@@ -946,7 +1007,7 @@ int main() {
         eligibilityRevokesDelayedEdits();newBindingDoesNotReviveOldCallback();selectionReadReentrancy();
         dispatcherRequestCompletionPaths();requestReturnReentrancyKeepsOriginalLease();
         statusQueryReentrancyKeepsOriginalObservation();bindingQueryOutputsCannotTargetReentrantBinding();
-        dispatcherDeleteFailuresStayUnknown();
+        dispatcherDeleteFailuresStayUnknown();dispatcherDeleteReadbackAndRecovery();
         dispatcherDiagnosticsPreserveV2();requestDiagnosticsDistinguishSessionResultAvailability();
         pendingDiagnosticPollsStayQuietUntilRejection();rejectedEditDoesNotInheritPreviousDiagnosticResult();
         diagnosticEnvironmentRequiresExactOptIn();diagnosticBudgetIsSharedAndFailureSafe();
@@ -954,7 +1015,8 @@ int main() {
         check(moduleRefs==0,"module lifetime leak");
         std::cout<<"PASS frontend edits: memory TSF, actual profile/thread eligibility queries, actual v2 dispatcher/status/epochs, "
             "A-B-A revocation, Unicode, selection/limited-range characterization, request/callback completion, "
-            "delayed/reentrant revocation, write/post-write failure, optional bounded content-free diagnostics; no native-host acceptance\n";
+            "delayed/reentrant revocation, write/post-write failure, independent delete readback and recovery, "
+            "optional bounded content-free diagnostics; no native-host acceptance\n";
         return 0;
     } catch(const std::exception& e) { std::cerr<<e.what()<<'\n';return 1; }
 }
