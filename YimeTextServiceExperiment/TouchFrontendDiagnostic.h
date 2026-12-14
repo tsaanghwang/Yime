@@ -21,7 +21,7 @@ inline constexpr std::size_t kMaxRecordBytes = 1536;
 enum class Stage {
     Begin, Eligibility, ThreadFocus, ActiveProfile, Foreground, Document, Context,
     Status, Lease, RequestEditSession, Callback, GetSelection, IsEmpty, Clone,
-    ProbeShift, ProbeText, StepShift, Collapse, ExtendRange, SetText, SetSelection,
+    ProbeShift, ProbeText, StepShift, Collapse, ExtendRange, CompareBoundary, QueryInsert, InsertTextAtSelection, SetText, SetSelection,
     Complete, Reply, Timeout, Disconnect
 };
 
@@ -51,6 +51,9 @@ inline const char* Name(Stage stage) noexcept {
     case Stage::StepShift: return "StepShift";
     case Stage::Collapse: return "Collapse";
     case Stage::ExtendRange: return "ExtendRange";
+    case Stage::CompareBoundary: return "CompareBoundary";
+    case Stage::QueryInsert: return "QueryInsertInterface";
+    case Stage::InsertTextAtSelection: return "InsertTextAtSelection";
     case Stage::SetText: return "SetText";
     case Stage::SetSelection: return "SetSelection";
     case Stage::Complete: return "Complete";

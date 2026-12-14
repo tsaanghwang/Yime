@@ -2,6 +2,8 @@
 
 package tsffrontend
 
+import "github.com/tsaanghwang/Yime/go-backend/internal/installed18uidentity"
+
 import (
 	"bytes"
 	"errors"
@@ -44,13 +46,16 @@ func ValidateNativeHost() error {
 }
 
 func Dial(pid, thread uint32, window, focus uint64) (*Client, error) {
+	return DialWithTrace(pid, thread, window, focus, nil)
+}
+func DialWithTrace(pid, thread uint32, window, focus uint64, trace *Trace) (*Client, error) {
 	if err := ValidateNativeHost(); err != nil {
 		return nil, err
 	}
 	if pid == 0 || thread == 0 {
 		return nil, errors.New("missing target process/thread")
 	}
-	name, _ := syscall.UTF16PtrFromString(fmt.Sprintf(`\\.\pipe\Yime18u.Frontend.v2.%d.%d`, pid, thread))
+	name, _ := syscall.UTF16PtrFromString(fmt.Sprintf(`\\.\pipe\`+installed18uidentity.FrontendPrefix+"%d.%d", pid, thread))
 	h, err := syscall.CreateFile(name, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_FLAG_OVERLAPPED|0x00100000|0x00010000, 0)
 	if err != nil {
 		code := "endpoint-open-failed"
@@ -70,7 +75,7 @@ func Dial(pid, thread uint32, window, focus uint64) (*Client, error) {
 		syscall.CloseHandle(h)
 		return nil, errors.New("TSF server process mismatch")
 	}
-	return Bind(&pipeTransport{handle: h}, window, focus)
+	return BindWithTrace(&pipeTransport{handle: h}, window, focus, trace)
 }
 func (p *pipeTransport) transfer(buffer []byte, write bool) (uint32, error) {
 	event, _, err := eventCreate.Call(0, 1, 0, 0)

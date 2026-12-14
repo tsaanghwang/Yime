@@ -1,5 +1,7 @@
 package main
 
+import "github.com/tsaanghwang/Yime/go-backend/internal/installed18uidentity"
+
 import (
 	"context"
 	"fmt"
@@ -36,7 +38,7 @@ func runBroker(ctx context.Context, options brokerOptions, goos, goarch string, 
 	if e := requireBrokerPlatform(goos, goarch); e != nil {
 		return e
 	}
-	const prefix = `\\.\pipe\YimeBroker.18uTouch.v1.`
+	const prefix = `\\.\pipe\` + installed18uidentity.BrokerFamily + "."
 	if !strings.HasPrefix(options.pipe, prefix) || len(options.pipe) <= len(prefix) || options.pid == 0 || options.pid > 0xffffffff {
 		return fmt.Errorf("dedicated endpoint and explicit TIP host PID required")
 	}

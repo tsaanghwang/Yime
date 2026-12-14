@@ -8,6 +8,7 @@ import (
 	bridge "github.com/tsaanghwang/Yime/go-backend/internal/touchhostbridge"
 	tk "github.com/tsaanghwang/Yime/go-backend/internal/touchkeyboard"
 	"math"
+	"time"
 )
 
 const ownDemoTimer = 0x5944
@@ -39,7 +40,11 @@ func (a *ui) initOwnDemo() error {
 		return e
 	}
 	a.preview = p
-	a.stopDemoSession("自有 TSF 演示：点击“重绑”启用；固定 CN/变码")
+	if a.o.NativeCN {
+		a.stopDemoSession("TSF pending: press the gear to bind the isolated test editor")
+	} else {
+		a.stopDemoSession("自有 TSF 演示：点击“重绑”启用；固定 CN/变码")
+	}
 	return nil
 }
 func (a *ui) stopDemoSession(reason string) {
@@ -86,9 +91,15 @@ func (a *ui) rebindOwnDemo() error {
 			return e
 		}
 	}
+	if a.o.OwnTSFDemoSmoke && a.nativeCN != nil {
+		fmt.Printf("TRACE native-cn-tsf child-rebind dispatched prior-epoch=%d active=%t\n", c.epoch, c.last.Active)
+	}
 	U("AllowSetForegroundWindow").Call(uintptr(c.cmd.Process.Pid)) // Only our verified child.
 	if _, e := c.call("rebind", nil); e != nil {
 		return e
+	}
+	if a.o.OwnTSFDemoSmoke && a.nativeCN != nil {
+		fmt.Printf("TRACE native-cn-tsf child-rebind replied epoch=%d active=%t\n", c.epoch, c.last.Active)
 	}
 	p, e := newBridgePreview(a.demo.root, a.demo.data, bridge.Focus{Context: "own-demo-host", Epoch: c.epoch}, c.submit)
 	if e != nil {
@@ -156,6 +167,17 @@ func (a *ui) ownDemoSmoke() error {
 		U("SendMessageW").Call(a.h, 0x0202, 0, packed)
 	}
 	key := func(code string) error {
+		if a.nativeCN != nil {
+			for _, k := range a.nativeCN.spec.Keys {
+				l := k.Layers["bottomLeft"]
+				if l.Action.Kind == "encode" && a.nativeCN.codes[l.Action.Value] == code {
+					r := a.nativeKeyBox(k)
+					tap((r.L+r.R)/2, (r.T+r.B)/2)
+					return nil
+				}
+			}
+			return fmt.Errorf("canonical input missing on native CN matrix")
+		}
 		for _, k := range a.s.Board.Keys {
 			v := a.s.View(k)
 			if v.Action.Type == "input" && v.Action.ASCII == code {
@@ -166,7 +188,32 @@ func (a *ui) ownDemoSmoke() error {
 		}
 		return fmt.Errorf("canonical input missing on own UI")
 	}
-	bind := func() error {
+	windowState := func(stage string) bool {
+		iconic, _, _ := U("IsIconic").Call(a.h)
+		fmt.Printf("TRACE native-cn-tsf %s iconic=%t minimized=%t fault=%t\n", stage, iconic != 0, a.autoMinimized, a.preview.fault)
+		return iconic == 0 && !a.autoMinimized
+	}
+	bind := func(stage string) error {
+		if a.nativeCN != nil {
+			for _, k := range a.nativeCN.spec.Keys {
+				if k.Action.Value == "settings" {
+					if !windowState(stage) {
+						return fmt.Errorf("native CN %s: window not ready for rebind", stage)
+					}
+					r := a.nativeKeyBox(k)
+					packed := uintptr(uint32(uint16((r.L+r.R)/2)) | uint32(uint16((r.T+r.B)/2))<<16)
+					U("SendMessageW").Call(a.h, 0x0201, 0, packed)
+					g := a.nativeCN.contacts[0]
+					fmt.Printf("TRACE native-cn-tsf %s gear-down-captured=%t\n", stage, g != nil && g.key >= 0 && a.nativeCN.spec.Keys[g.key].Action.Value == "settings")
+					U("SendMessageW").Call(a.h, 0x0202, 0, packed)
+					if a.preview.fault || !a.demo.client.last.Active {
+						return fmt.Errorf("native CN %s own-host bind failed: %s", stage, a.touchMessage)
+					}
+					return nil
+				}
+			}
+			return fmt.Errorf("native CN bind key missing")
+		}
 		for _, k := range a.s.Board.Keys {
 			if k.Action.Type == "touch-ui" && k.Action.Key == "reset" {
 				r := a.keyPixelRect(k)
@@ -179,7 +226,7 @@ func (a *ui) ownDemoSmoke() error {
 		}
 		return fmt.Errorf("own UI rebind control missing")
 	}
-	if e = bind(); e != nil {
+	if e = bind("initial"); e != nil {
 		return e
 	}
 	expected := ""
@@ -194,13 +241,39 @@ func (a *ui) ownDemoSmoke() error {
 		}
 		expected += a.preview.snapshot.State.Candidates[0].Text
 		r := a.candidateRect(0)
+		if a.nativeCN != nil {
+			r = a.nativeCandidateBox(0, len(a.preview.snapshot.State.Candidates))
+		}
 		x, y := (r.L+r.R)/2, (r.T+r.B)/2
 		tap(x, y)
 		U("SendMessageW").Call(a.h, 0x0202, 0, uintptr(uint32(uint16(x))|uint32(uint16(y))<<16))
 		if a.preview.fault || a.demo.client.last.ReadbackText != expected || !a.demo.client.last.ReadbackMatch {
-			return fmt.Errorf("actual own-host readback mismatch")
+			return fmt.Errorf("actual own-host readback mismatch at commit %d", n+1)
+		}
+		if a.nativeCN != nil {
+			fmt.Printf("CHECKPOINT native-cn-tsf commit=%d verified-readback=true callback=%t duplicate-up-no-extra-write=true\n", n+1, a.demo.client.last.CallbackSeen)
 		}
 		if n == 0 {
+			const oldTouchID = 501
+			var pendingX, pendingY int32
+			if a.nativeCN != nil {
+				for _, code := range probe["variable"] {
+					if e = key(string(code)); e != nil {
+						return e
+					}
+				}
+				if len(a.preview.snapshot.State.Candidates) == 0 {
+					return fmt.Errorf("native CN stale candidate fixture missing")
+				}
+				q := a.nativeCandidateBox(0, len(a.preview.snapshot.State.Candidates))
+				pendingX, pendingY = (q.L+q.R)/2, (q.T+q.B)/2
+				// Keep the stale contact on a distinct synthetic touch ID;
+				// a second mouse press cannot coexist with the same held button.
+				a.down(oldTouchID, pendingX, pendingY)
+				if a.nativeCN.contacts[oldTouchID] == nil {
+					return fmt.Errorf("native CN stale candidate press not captured")
+				}
+			}
 			// Test-only native operation transfers real foreground to a second
 			// window owned by the same child, without broad foreground grants.
 			if _, e = a.demo.client.call("test-focus-away", nil); e != nil {
@@ -213,8 +286,28 @@ func (a *ui) ownDemoSmoke() error {
 			if !a.preview.fault {
 				return fmt.Errorf("invalidation retained old session")
 			}
-			if e = bind(); e != nil {
+			if a.nativeCN != nil {
+				U("ShowWindow").Call(a.h, 7) // minimize; the host is already invalid
+				if windowState("after-minimize") {
+					return fmt.Errorf("native CN self-test did not minimize")
+				}
+				U("SendMessageW").Call(a.h, 0x0112, 0xf120, 0)
+				// Do not clear state ourselves; let the real window messages settle.
+				if !windowState("restore-return") {
+					drain(250 * time.Millisecond)
+				}
+				if !windowState("post-restore") {
+					return fmt.Errorf("native CN window did not finish restoring; rebind not attempted")
+				}
+			}
+			if e = bind("post-restore-bind"); e != nil {
 				return e
+			}
+			if a.nativeCN != nil {
+				a.up(oldTouchID, pendingX, pendingY)
+				if len(a.preview.snapshot.State.Candidates) != 0 {
+					return fmt.Errorf("native CN restored stale candidates")
+				}
 			}
 			if a.demo.client.last.ReadbackText != expected {
 				return fmt.Errorf("rebind changed actual body")
@@ -227,6 +320,9 @@ func (a *ui) ownDemoSmoke() error {
 	}
 	if a.demo.closeErr != nil {
 		return a.demo.closeErr
+	}
+	if a.nativeCN != nil {
+		fmt.Println("PASS native-cn-own-tsf-matrix: 18u x 5.5u pinned matrix, native own-document readback only")
 	}
 	fmt.Println("PASS own-tsf-demo-package-ui: real full-resource UI, two native commits/readback, duplicate UP, explicit rebind, own UI/host close; not physical or installed acceptance")
 	return nil

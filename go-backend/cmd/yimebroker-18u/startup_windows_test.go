@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/tsaanghwang/Yime/go-backend/input_methods/yime/yimebroker"
+	"github.com/tsaanghwang/Yime/go-backend/internal/installed18uidentity"
 )
 
 // Use the real current-process gate and production constructor; replace only
@@ -36,7 +37,7 @@ func TestBrokerStartupProductionIdentity(t *testing.T) {
 		}
 		return
 	}
-	selected, other := "18u-touch-product.json", "18u-touch-product-arm64.json"
+	selected, other := installed18uidentity.DescriptorX64, installed18uidentity.DescriptorARM64
 	if runtime.GOARCH == "arm64" {
 		selected, other = other, selected
 	}

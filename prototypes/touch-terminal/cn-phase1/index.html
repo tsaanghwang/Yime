@@ -1,0 +1,10 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Yime 中文触摸样机 · 只写本页</title><link rel="stylesheet" href="/cn-phase1/style.css">
+<main><header><strong>Yime 中文触摸样机</strong> <small>隔离预览 · 只写本页，不操作宿主</small>
+<label>编码 <select id="mode"><option value="variable">变码</option><option value="full">全码</option><option value="shorthand">简码</option></select></label>
+<label><input type="checkbox" id="fit" checked> 横向铺宽</label>
+<button id="cal-toggle" type="button">物理键高校准</button>
+<div id="calibrate" hidden><div id="ruler" aria-label="100 毫米参考线"></div><label>参考线实际长度（mm） <input id="measure" type="number" min="20" max="300" step=".1" value="100"></label><button id="cal-apply" type="button">应用</button></div>
+</header><textarea id="output" readonly aria-label="仅本页的编辑预览" placeholder="已确认文字显示在这里"></textarea><p id="hint" aria-live="polite"></p></main>
+<section id="dock"><div id="board" aria-label="中文触摸键盘"><div id="candidates" aria-label="候选"></div></div></section>
+<div id="popup" hidden></div><script type="module" src="/cn-phase1/app.mjs"></script></html>

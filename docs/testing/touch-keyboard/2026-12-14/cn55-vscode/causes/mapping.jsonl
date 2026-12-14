@@ -1,0 +1,6 @@
+{"id":"caret-first","prev":[2,2],"buf":"测试","range":[0,0],"next":[1,2],"text":"","calls":[["compositionType","测试",2,0,0]]}
+{"id":"caret-after-reset","prev":[2,2],"buf":"测试","range":[2,2],"next":[2,2],"text":"","calls":[["type",""]]}
+{"id":"selected-delete","prev":[1,2],"buf":"测","range":[1,2],"next":[1,1],"text":"","calls":[["type",""]]}
+{"id":"after-delete","prev":[1,2],"buf":"测新","range":[1,1],"next":[2,2],"text":"新","calls":[["type","新新"],["model.type","新新"]]}
+{"id":"direct","prev":[1,2],"buf":"测新","range":[1,2],"next":[2,2],"text":"新","calls":[["type","新"],["model.type","新"]]}
+{"id":"aligned-counterfactual","prev":[1,1],"buf":"测新","range":[1,1],"next":[2,2],"text":"新","calls":[["type","新"],["model.type","新"]]}

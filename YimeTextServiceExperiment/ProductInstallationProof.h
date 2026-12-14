@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include "Installed18uArchitecture.h"
+#include "TouchDeploymentIdentity.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cstdint>
@@ -149,14 +150,14 @@ inline std::unique_ptr<File> VerifyImpl(const std::wstring& dll,Diagnostic& diag
     File descriptorFile(root/L"installed-18u-product.json",2*1024*1024);
     const auto descriptor=Parse(descriptorFile);
     diagnostic.stage="marker";
-    Need(String(marker,"format")=="yime-simple-install-1"&&String(marker,"product")=="yimecore-18u"&&String(marker,"target")==kInstalled18uTarget);
+    Need(String(marker,"format")=="yime-simple-install-1"&&String(marker,"product")==YIME_TOUCH_PACKAGE_PRODUCT&&String(marker,"target")==kInstalled18uTarget);
     const auto version=String(marker,"version");Need(!version.empty()&&version.size()<=128);
     diagnostic.stage="maintenance-manifest";
-    Need(String(manifest,"format")=="yime-simple-package-18u-1"&&String(manifest,"product")=="yimecore-18u"&&String(manifest,"target")==kInstalled18uTarget&&String(manifest,"version")==version);
+    Need(String(manifest,"format")=="yime-simple-package-18u-1"&&String(manifest,"product")==YIME_TOUCH_PACKAGE_PRODUCT&&String(manifest,"target")==kInstalled18uTarget&&String(manifest,"version")==version);
     Need(String(manifest,"host_architecture")==kInstalled18uHostArchitecture&&String(manifest,"tsf64_architecture")==kInstalled18uTsfArchitecture);
     diagnostic.stage="descriptor-identity";
     const auto schema=String(descriptor,"schema");
-    Need(String(descriptor,"product")=="yimecore-18u");
+    Need(String(descriptor,"product")==YIME_TOUCH_PACKAGE_PRODUCT);
     Need(Hex(String(descriptor,"sourceCommit"),40)&&String(descriptor,"architecture")==kInstalled18uDescriptorArchitecture);
     Need(descriptor.contains("autostart")&&descriptor.at("autostart").is_boolean());
     if(schema=="installed-18u-product-v1"){
@@ -175,7 +176,7 @@ inline std::unique_ptr<File> VerifyImpl(const std::wstring& dll,Diagnostic& diag
         for(const auto& row:descriptor.at("files"))Need(String(row,"path").rfind("frontend/",0)!=0);
     }
     Need(descriptor.contains("identity")&&descriptor.at("identity").is_object());
-    Need(String(descriptor.at("identity"),"clsid")=="{6DFACE1F-562E-4773-A9D6-D5753A314711}"&&String(descriptor.at("identity"),"profile")=="{1BD904AC-3194-4419-B70A-5574100F18B3}");
+    Need(String(descriptor.at("identity"),"clsid")==YIME_TOUCH_CLSID_TEXT&&String(descriptor.at("identity"),"profile")==YIME_TOUCH_PROFILE_TEXT);
     diagnostic.stage="descriptor-hash";
     const auto descriptorRow=Find(manifest,"installed-18u-product.json");
     const auto descriptorHash=Hash(descriptorFile);

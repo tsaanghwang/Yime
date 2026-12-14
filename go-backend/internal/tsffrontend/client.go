@@ -24,6 +24,8 @@ type Client struct {
 	activationID string
 	generation   uint64
 	closed       bool
+	trace        *Trace
+	session      uint64
 }
 type Reply struct {
 	Version      int    `json:"version"`
@@ -37,27 +39,53 @@ type Reply struct {
 }
 
 func Bind(t Transport, window, focus uint64) (*Client, error) {
-	c := &Client{transport: t}
+	return BindWithTrace(t, window, focus, nil)
+}
+
+func BindWithTrace(t Transport, window, focus uint64, trace *Trace) (*Client, error) {
+	c := &Client{transport: t, trace: trace, session: trace.nextSession()}
 	if window == 0 || focus == 0 {
 		t.Close()
 		return nil, errors.New("missing foreground/focus window")
 	}
-	if err := c.call("bind", map[string]any{"window": window, "focus": focus}, "bound"); err != nil {
+	if err := c.call("bind", map[string]any{"window": window, "focus": focus}, "bound", 0); err != nil {
 		return nil, err
 	}
 	return c, nil
 }
-func (c *Client) call(operation string, fields map[string]any, outcome string) error {
+func (c *Client) call(operation string, fields map[string]any, outcome string, action uint64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	var event TraceEvent
+	if c.trace != nil {
+		event = TraceEvent{Session: c.session, Action: action, Generation: c.generation, Operation: operation}
+		if operation == "edit" {
+			switch fields["key"] {
+			case "Backspace":
+				event.Operation = "backspace"
+			case "":
+				event.Operation = "insert"
+			default:
+				event.Operation = "other-edit"
+			}
+		}
+	}
 	if c.closed {
+		c.record(event, "closed")
 		return errors.New("TSF session stopped; a new session is required, no replay")
 	}
-	fail := func(err error) error { c.closed = true; _ = c.transport.Close(); return err }
+	stage := "not-sent"
+	fail := func(err error) error {
+		c.record(event, stage)
+		c.closed = true
+		_ = c.transport.Close()
+		return err
+	}
 	if c.sequence == ^uint64(0) {
 		return fail(errors.New("TSF sequence exhausted"))
 	}
 	c.sequence++
+	event.Sequence = c.sequence
 	request := map[string]any{"version": 2, "sequence": c.sequence, "operation": operation}
 	if operation != "bind" {
 		request["activationId"], request["generation"] = c.activationID, c.generation
@@ -69,6 +97,8 @@ func (c *Client) call(operation string, fields map[string]any, outcome string) e
 	if err != nil || len(raw) >= 16384 {
 		return fail(errors.New("TSF request exceeds limit"))
 	}
+	c.record(event, "exchange")
+	stage = "transport-error"
 	raw, err = c.transport.Exchange(append(raw, '\n'))
 	if err != nil {
 		if operation == "edit" {
@@ -76,6 +106,7 @@ func (c *Client) call(operation string, fields map[string]any, outcome string) e
 		}
 		return fail(fmt.Errorf("TSF %s transport failed; no replay: %w", operation, err))
 	}
+	stage = "invalid-reply"
 	if len(raw) > 4096 {
 		return fail(errors.New("TSF response exceeds limit"))
 	}
@@ -88,16 +119,21 @@ func (c *Client) call(operation string, fields map[string]any, outcome string) e
 	if decoder.Decode(&r) != nil || decoder.Decode(new(any)) != io.EOF || r.Version != 2 || r.Sequence != c.sequence || r.RetryAllowed || !validActivationID(r.ActivationID) || r.Generation == 0 {
 		return fail(errors.New("invalid TSF response; session stopped, no replay"))
 	}
+	event.ReplyGeneration = r.Generation
+	event.ActivationChanged = operation != "bind" && r.ActivationID != c.activationID
 	// A new activation or context generation is never adopted from a response.
 	// Only a fresh bind may establish an identity for future user actions.
 	if operation != "bind" && (r.ActivationID != c.activationID || r.Generation != c.generation) {
+		stage = "identity-changed"
 		return fail(fmt.Errorf("TSF %s identity changed; session stopped, no replay", operation))
 	}
 	if !r.OK || r.Outcome != outcome || r.Reason != "" {
+		stage = "unconfirmed"
 		if !r.OK && operation == "bind" && r.Outcome == "bind-rejected" && knownBindReason(r.Reason) {
 			return fail(fmt.Errorf("TSF bind rejected: %s", r.Reason))
 		}
 		if operation == "status" && r.OK && r.Outcome == "unavailable" && knownStatusReason(r.Reason) {
+			stage = "unavailable"
 			return fail(fmt.Errorf("TSF target unavailable: %s", r.Reason))
 		}
 		return fail(fmt.Errorf("TSF %s was not confirmed; session stopped, no replay", operation))
@@ -105,6 +141,7 @@ func (c *Client) call(operation string, fields map[string]any, outcome string) e
 	if operation == "bind" {
 		c.activationID, c.generation = r.ActivationID, r.Generation
 	}
+	c.record(event, outcome)
 	return nil
 }
 
@@ -155,9 +192,15 @@ func knownStatusReason(reason string) bool {
 // It shares the request sequence and serialization lock with Edit. An unavailable
 // target retires this client; it never silently rebinds or clears an edit fault.
 func (c *Client) Status() error {
-	return c.call("status", nil, "ready")
+	return c.StatusForAction(0)
+}
+func (c *Client) StatusForAction(action uint64) error {
+	return c.call("status", nil, "ready", action)
 }
 func (c *Client) Edit(text, key string, extend bool) error {
+	return c.EditForAction(text, key, extend, 0)
+}
+func (c *Client) EditForAction(text, key string, extend bool, action uint64) error {
 	if (text == "") == (key == "") || len(text) > 4096 || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
 		return errors.New("invalid TSF edit")
 	}
@@ -171,7 +214,7 @@ func (c *Client) Edit(text, key string, extend bool) error {
 	if extend && key != "ArrowLeft" && key != "ArrowRight" && key != "Home" && key != "End" {
 		return errors.New("unsupported TSF selection modifier")
 	}
-	return c.call("edit", map[string]any{"text": text, "key": key, "extend": extend}, "applied")
+	return c.call("edit", map[string]any{"text": text, "key": key, "extend": extend}, "applied", action)
 }
 func (c *Client) Close() error {
 	c.mu.Lock()

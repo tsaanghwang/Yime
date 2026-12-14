@@ -36,7 +36,7 @@ func TestBrokerRunReachesProductionInitialization(t *testing.T) {
 	oldArgs, oldFlags := os.Args, flag.CommandLine
 	t.Cleanup(func() { os.Args, flag.CommandLine = oldArgs, oldFlags })
 	flag.CommandLine = flag.NewFlagSet("broker-production-init-test", flag.ContinueOnError)
-	os.Args = []string{"broker-production-init-test", "--root", t.TempDir(), "--data-dir", t.TempDir(), "--pipe-name", `\\.\pipe\YimeBroker.18uTouch.v1.production-init-test`, "--tip-host-pid", strconv.Itoa(os.Getpid())}
+	os.Args = []string{"broker-production-init-test", "--root", t.TempDir(), "--data-dir", t.TempDir(), "--pipe-name", testPipePrefix + "production-init-test", "--tip-host-pid", strconv.Itoa(os.Getpid())}
 	e = run()
 	if wantNative {
 		if !errors.Is(e, os.ErrNotExist) {

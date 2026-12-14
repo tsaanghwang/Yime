@@ -17,13 +17,18 @@ func TestTaskbarMinimizeRestoreAndCancellation(t *testing.T) {
 	c := wc{Proc: callback, Instance: instance, Name: str("YimeTaskbarRegression")}
 	c.Size = uint32(unsafe.Sizeof(c))
 	U("RegisterClassExW").Call(uintptr(unsafe.Pointer(&c)))
-	for _, route := range []string{"toolbar", "hotkey", "system-menu"} {
+	for _, route := range []string{"toolbar", "hotkey", "system-menu", "native-cn"} {
 		t.Run(route, func(t *testing.T) {
 			// Each subtest runs in its own goroutine. Keep window creation and
 			// synchronous messages on that goroutine's same native thread.
 			runtime.LockOSThread()
 			defer runtime.UnlockOSThread()
-			a := previewUI(t)
+			var a *ui
+			if route == "native-cn" {
+				a = nativeCNFixture(t)
+			} else {
+				a = previewUI(t)
+			}
 			if os.Getenv("YIME_TEST_LIVE_AUDIO") == "1" {
 				a.o.KeySound = "click"
 				if !a.ensureKeySound() {
@@ -32,7 +37,11 @@ func TestTaskbarMinimizeRestoreAndCancellation(t *testing.T) {
 				// Let the real driver open and queue silent buffers before stopping.
 				time.Sleep(300 * time.Millisecond)
 			}
-			h, _, err := U("CreateWindowExW").Call(keyboardWindowExStyle, ptr(c.Name), ptr(str("Disposable taskbar regression")), keyboardWindowStyle, 50, 50, 600, 350, 0, 0, instance, 0)
+			width, height := 600, 350
+			if route == "native-cn" {
+				width, height, _ = a.windowGeometry(a.ppm)
+			}
+			h, _, err := U("CreateWindowExW").Call(keyboardWindowExStyle, ptr(c.Name), ptr(str("Disposable taskbar regression")), keyboardWindowStyle, 50, 50, uintptr(width), uintptr(height), 0, 0, instance, 0)
 			if h == 0 {
 				t.Fatal(err)
 			}
@@ -67,6 +76,17 @@ func TestTaskbarMinimizeRestoreAndCancellation(t *testing.T) {
 			a.s.Shift, a.navSelecting = true, true
 			a.previewTouches = map[uint32]*previewGesture{99: {action: "candidate"}}
 			switch route {
+			case "native-cn":
+				candidate := a.nativeCandidateBox(0, len(a.preview.snapshot.State.Candidates))
+				x, y := (candidate.L+candidate.R)/2, (candidate.T+candidate.B)/2
+				a.down(99, x, y)
+				if g := a.nativeCN.contacts[99]; g == nil || g.candidate != 0 {
+					t.Fatal("fixture did not capture a candidate")
+				}
+				x, y = nativePoint(t, a, "CN.CTL.hideToTray")
+				l := uintptr(uint16(x)) | uintptr(uint16(y))<<16
+				U("SendMessageW").Call(h, 0x0201, 1, l) // WM_LBUTTONDOWN
+				U("SendMessageW").Call(h, 0x0202, 0, l) // WM_LBUTTONUP
 			case "toolbar":
 				a.toolbar(300, 40)
 			case "hotkey":
@@ -90,6 +110,25 @@ func TestTaskbarMinimizeRestoreAndCancellation(t *testing.T) {
 			iconic, _, _ = U("IsIconic").Call(h)
 			if iconic != 0 {
 				t.Fatal("restore did not restore the same window")
+			}
+			if route == "native-cn" {
+				if a.autoMinimized || len(a.nativeCN.contacts) != 0 {
+					t.Fatal("restore retained minimized state or a stale contact")
+				}
+				a.up(99, 0, 0)
+				if string(a.preview.editor.text) != "confirmed" {
+					t.Fatal("stale candidate release changed confirmed text")
+				}
+				nativeTap(t, a, "CN.SOUND.M06")
+				if a.preview.snapshot.State.RawInput == "" {
+					t.Fatal("fresh native input did not work after restore")
+				}
+				a.preview.fault = true
+				nativeTap(t, a, "CN.CTL.hideToTray")
+				if iconic, _, _ := U("IsIconic").Call(h); iconic == 0 {
+					t.Fatal("preview engine fault blocked window minimization")
+				}
+				U("SendMessageW").Call(h, 0x0112, 0xf120, 0)
 			}
 			if os.Getenv("YIME_TEST_LIVE_AUDIO") == "1" {
 				// Restore may precede driver cleanup; a later accepted key retries.

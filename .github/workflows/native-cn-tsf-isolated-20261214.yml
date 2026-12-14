@@ -1,0 +1,72 @@
+name: Native CN isolated TSF acceptance
+
+on:
+  push:
+    branches: ['validation/cn-native-tsf-isolated-20261214']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-cn-tsf-isolated-20261214
+  cancel-in-progress: true
+
+jobs:
+  native-cn-own-tsf:
+    if: github.repository == 'tsaanghwang/Yime' && github.ref == 'refs/heads/validation/cn-native-tsf-isolated-20261214'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go-backend/go.mod
+          cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Build the disposable native TSF host
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake -S YimeTextServiceExperiment -B .generated/cn-tsf-host -A x64 -DYIME_TOUCH_BRIDGE_DEMO_HOST=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Host configure failed' }
+          cmake --build .generated/cn-tsf-host --config Release --target YimeTouchBridgeDemoHost
+          if ($LASTEXITCODE -ne 0) { throw 'Host compile failed' }
+      - name: Verify and package the pinned CN resources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -X utf8 tools/touch_keyboard_resources.py fetch --output-dir .generated/cn-tsf-data
+          if ($LASTEXITCODE -ne 0) { throw 'Locked resources unavailable' }
+          python -X utf8 tools/build_touch_keyboard_demo.py --native-cn --data-dir .generated/cn-tsf-data --output-dir .generated/cn-tsf-package --host .generated/cn-tsf-host/Release/YimeTouchBridgeDemoHost.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Package build failed' }
+          python -X utf8 tools/check_touch_keyboard_demo.py --package .generated/cn-tsf-package --report .generated/cn-tsf-package-check.json
+          if ($LASTEXITCODE -ne 0) { throw 'Package verification failed' }
+          Get-Content .generated/cn-tsf-package-check.json
+      - name: Run the 5.5u matrix against its own TSF document
+        run: |
+          @'
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          root = Path('.generated/cn-tsf-package').resolve()
+          r = subprocess.run(
+              [str(root/'YimeTouchKeyboard.exe'), '--own-tsf-demo',
+               '--native-cn-phase1', '--own-tsf-demo-self-test'],
+              cwd=root, capture_output=True, timeout=240,
+          )
+          out = r.stdout.decode('utf-8', 'replace')
+          print(out)
+          print(r.stderr.decode('utf-8', 'replace'), file=sys.stderr)
+          marker = 'PASS native-cn-own-tsf-matrix:'
+          if r.returncode or out.count(marker) != 1:
+              raise SystemExit('Native CN TSF write/readback not confirmed.')
+          '@ | python -X utf8 -
+          if ($LASTEXITCODE -ne 0) { throw 'Isolated native TSF test failed' }

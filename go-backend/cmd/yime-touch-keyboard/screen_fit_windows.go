@@ -21,6 +21,13 @@ func (a *ui) displayPPM() float64 {
 
 func (a *ui) windowGeometry(ppm float64) (width, height, header int) {
 	header = a.top
+	if a.nativeCN != nil {
+		width = int(math.Ceil(18*tk.UnitMM*ppm)) + 2*a.border
+		if a.o.NativeCNWide {
+			width = a.nativeCN.workWidth
+		}
+		return width, int(math.Ceil(5.5*tk.UnitMM*ppm)) + a.border, 0
+	}
 	if a.o.TouchUI {
 		view := *a
 		view.fitScreen, view.ppm = false, ppm

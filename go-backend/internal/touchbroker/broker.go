@@ -2,6 +2,8 @@
 // is deliberately no frontend route or cross-connection session capability.
 package touchbroker
 
+import "github.com/tsaanghwang/Yime/go-backend/internal/installed18uidentity"
+
 import (
 	"bufio"
 	"bytes"
@@ -20,7 +22,7 @@ import (
 	bridge "github.com/tsaanghwang/Yime/go-backend/internal/touchhostbridge"
 )
 
-const Product = "YimeCore18uTouch"
+const Product = installed18uidentity.BrokerProduct
 const LayoutSHA = "995f1a74f129249febbd09ca11a8266f6e0c94bac8c05c57754859fc3be3349c"
 const DictionarySHA = "43a74f4e47c7100f222a744f487762f1c31222c5f80b9a34fd24cbebc7e96353"
 const MaxFrame = 64 * 1024
@@ -94,9 +96,9 @@ func NewProduction(root, data string) (*Service, error) {
 	var descriptor, architecture string
 	switch runtime.GOARCH {
 	case "amd64":
-		descriptor, architecture = "18u-touch-product.json", "x64"
+		descriptor, architecture = installed18uidentity.DescriptorX64, "x64"
 	case "arm64":
-		descriptor, architecture = "18u-touch-product-arm64.json", "arm64"
+		descriptor, architecture = installed18uidentity.DescriptorARM64, "arm64"
 	default:
 		return nil, errors.New("unsupported dedicated broker architecture")
 	}
@@ -126,7 +128,7 @@ func NewProduction(root, data string) (*Service, error) {
 			Fallback   bool   `json:"standard_index_fallback"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(raw, &product) != nil || product.Schema != "yimecore-18u-touch-product-v1" || product.Identity.Key != Product || product.Identity.CLSID != "{6DFACE1F-562E-4773-A9D6-D5753A314711}" || product.Identity.Profile != "{1BD904AC-3194-4419-B70A-5574100F18B3}" || product.Data.Layout != LayoutSHA || product.Data.Dictionary != DictionarySHA || product.Data.Fallback || product.Scope.Architecture != architecture || product.Scope.Language != "CN" || product.Scope.Mode != "variable" || product.Scope.Learning {
+	if json.Unmarshal(raw, &product) != nil || product.Schema != "yimecore-18u-touch-product-v1" || product.Identity.Key != Product || product.Identity.CLSID != installed18uidentity.CLSID || product.Identity.Profile != installed18uidentity.Profile || product.Data.Layout != LayoutSHA || product.Data.Dictionary != DictionarySHA || product.Data.Fallback || product.Scope.Architecture != architecture || product.Scope.Language != "CN" || product.Scope.Mode != "variable" || product.Scope.Learning {
 		return nil, errors.New("dedicated product identity mismatch")
 	}
 	return &Service{open: func(f bridge.Focus) (*bridge.Session, error) { return bridge.Open(root, data, "variable", f) }, expected: Identity{LayoutSHA, DictionarySHA, "variable", keyboardlab.SessionPolicy}}, nil

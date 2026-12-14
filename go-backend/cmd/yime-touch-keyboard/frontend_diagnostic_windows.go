@@ -2,6 +2,8 @@
 
 package main
 
+import "github.com/tsaanghwang/Yime/go-backend/internal/installed18uidentity"
+
 import (
 	"encoding/json"
 	"fmt"
@@ -72,7 +74,7 @@ func (a *ui) recordFrontendDiagnostic(d frontendDiagnostic, stage string, err er
 	root, e := os.UserCacheDir()
 	path := ""
 	if e == nil {
-		path, e = saveFrontendDiagnostic(filepath.Join(root, "Yime18uTouch", "Diagnostics"), d)
+		path, e = saveFrontendDiagnostic(filepath.Join(root, installed18uidentity.DiagnosticsDirectory, "Diagnostics"), d)
 	}
 	storage := "记录：" + path
 	if e != nil {

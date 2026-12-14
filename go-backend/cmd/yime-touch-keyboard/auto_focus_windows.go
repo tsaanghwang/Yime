@@ -42,6 +42,7 @@ func (a *ui) resumeAutoFocus() {
 		return
 	}
 	a.loseHostFocus("已结束旧会话；等待当前正文，旧提交不会补发")
+	a.traceUI("acknowledge")
 	a.host.blocked = false // This is the sole installed-UI acknowledgement path.
 	a.status = "已核对；等待当前正文，只接受新的输入"
 	a.touchMessage = ""
@@ -87,6 +88,7 @@ func (a *ui) pollAutoFocus(now time.Time) {
 				err := a.host.bindAutomatic(current)
 				if err == nil {
 					a.tsf = r.client
+					a.traceUI("adopt")
 					err = a.rebuildHostPreview()
 				}
 				if err != nil {
@@ -105,12 +107,13 @@ func (a *ui) pollAutoFocus(now time.Time) {
 		} else if adopt && a.tsf == r.client && r.err != nil {
 			// A status failure has sent no mutation. Revoke and discover afresh;
 			// it cannot clear a previous edit's independent review latch.
+			a.traceUI("status-revoke")
 			a.loseHostFocus("正文或输入法状态已变化；旧组合已取消")
 			a.recordAutoFocusDiagnostic(r.target, "auto-status", r.err)
 		}
 		a.invalidate()
 	}
-	if !a.autoFocusAllowed() || a.host.blocked || f.pending || len(a.previewTouches) != 0 {
+	if !a.autoFocusAllowed() || a.host.blocked || f.pending || len(a.previewTouches) != 0 || a.nativeCN != nil && len(a.nativeCN.contacts) != 0 {
 		return
 	}
 	current := a.host.current()
@@ -149,6 +152,7 @@ func (a *ui) validateAutoFocus(ticket deliveryTicket, generation uint64) bool {
 		return false
 	}
 	if err := a.awaitAutoFocusStatus(client, ticket, generation); err != nil {
+		a.traceUI("status-failed")
 		a.loseHostFocus("正文上下文已失效；本次动作取消")
 		return false
 	}
@@ -164,7 +168,8 @@ func (a *ui) validateAutoFocus(ticket deliveryTicket, generation uint64) bool {
 // Abandoning this read-only request cannot create an unknown text mutation.
 func (a *ui) awaitAutoFocusStatus(client frontendSession, ticket deliveryTicket, generation uint64) error {
 	result := make(chan error, 1)
-	go func() { result <- client.Status() }()
+	action := a.edits.action
+	go func() { result <- actionStatus(client, action) }()
 	timeout := time.NewTimer(5 * time.Second)
 	pump := time.NewTicker(10 * time.Millisecond)
 	defer timeout.Stop()

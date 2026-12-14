@@ -17,6 +17,9 @@
 #include "ActionFailureObservation.h"
 #include "FormalInputSequence.h"
 #include "YimeTextServiceIds.h"
+#if defined(YIME_TOUCH_REGISTERED_FORMAL_HOST) && defined(YIME_CN55_VM_REGISTRATION)
+#include "CN55HostedScope.h"
+#endif
 using Microsoft::WRL::ComPtr;
 using nlohmann::json;
 namespace {
@@ -133,7 +136,13 @@ struct Host {
   require(CoCreateInstance(CLSID_TF_InputProcessorProfiles,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&profiles)),"registered profile manager");
   ComPtr<ITfInputProcessorProfiles> languages;require(profiles.As(&languages),"registered language manager");
   LANGID language=0;require(languages->GetCurrentLanguage(&language),"registered current language");
+#ifdef YIME_CN55_VM_REGISTRATION
+  // The isolated runner's host proved the exact enabled CN55 profile can be
+  // activated from its en-US thread. Keep the normal installed gate unchanged.
+  if(!cn55vm::hosted())fail("CN55 formal host outside scoped VM");
+#else
   if(language!=0x0804 || LOWORD(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)))!=0x0804)fail("registered language precondition");
+#endif
   BOOL enabled=FALSE;require(languages->IsEnabledLanguageProfile(CLSID_YimeTextServiceExperiment,0x0804,GUID_YimeTextServiceExperimentProfile,&enabled),"registered profile query");
   if(!enabled)fail("registered profile disabled");
   // Exactly one process-scoped activation. This does not register or enable it.

@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-from build_touch_keyboard_demo import HOST, SCOPE
+from build_touch_keyboard_demo import HOST, SCOPE, NATIVE_CN_ASSETS, NATIVE_CN_LAUNCHER
 from touch_keyboard_resources import digest, verify
 from check_touch_keyboard_package import validate_execution_architecture, require_new_output
 from yimecore.collect_arm64_host import read_pe_machine
@@ -28,6 +28,13 @@ def verify_inventory(package):
         raise ValueError('bound inventory/host mismatch')
     r=json.loads((package/'resources.json').read_text(encoding='utf-8'))
     if r['files'].get(HOST)!=m['nativeHostSHA256']:raise ValueError('host is not inventory bound')
+    if m.get('defaultLauncher') == NATIVE_CN_LAUNCHER:
+        for name in (*NATIVE_CN_ASSETS, NATIVE_CN_LAUNCHER):
+            if r['files'].get(name) != m['files'].get(name) or name not in r['files']:
+                raise ValueError('native CN demo asset not bound')
+        args = (package / NATIVE_CN_LAUNCHER).read_text(encoding='ascii')
+        if '--own-tsf-demo --native-cn-phase1' not in args or '--host-input' in args:
+            raise ValueError('native CN demo launcher scope mismatch')
     verify(package/'data')
     return m
 

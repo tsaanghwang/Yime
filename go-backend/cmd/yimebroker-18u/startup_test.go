@@ -10,11 +10,14 @@ import (
 	"testing"
 
 	"github.com/tsaanghwang/Yime/go-backend/input_methods/yime/yimebroker"
+	"github.com/tsaanghwang/Yime/go-backend/internal/installed18uidentity"
 	"github.com/tsaanghwang/Yime/go-backend/internal/touchbroker"
 )
 
+const testPipePrefix = `\\.\pipe\` + installed18uidentity.BrokerFamily + "."
+
 func startupOptions() brokerOptions {
-	return brokerOptions{root: "isolated-root", data: "isolated-data", pipe: `\\.\pipe\YimeBroker.18uTouch.v1.offline-startup`, pid: 0xfedcba98}
+	return brokerOptions{root: "isolated-root", data: "isolated-data", pipe: testPipePrefix + "offline-startup", pid: 0xfedcba98}
 }
 
 type startupOutput struct {
@@ -78,7 +81,7 @@ func TestBrokerStartupReadyOrder(t *testing.T) {
 }
 
 func TestBrokerStartupRejectsBeforeReady(t *testing.T) {
-	for _, name := range []string{"unsupported-os", "unsupported-arch", "empty-pipe", "foreign-pipe", "bare-prefix", "zero-pid", "overflow-pid", "native-query", "production", "listener"} {
+	for _, name := range []string{"unsupported-os", "unsupported-arch", "empty-pipe", "foreign-pipe", "other-build", "bare-prefix", "zero-pid", "overflow-pid", "native-query", "production", "listener"} {
 		t.Run(name, func(t *testing.T) {
 			var events []string
 			var out bytes.Buffer
@@ -116,8 +119,13 @@ func TestBrokerStartupRejectsBeforeReady(t *testing.T) {
 				options.pipe = ""
 			case "foreign-pipe":
 				options.pipe = `\\.\pipe\YimeBroker.standard`
+			case "other-build":
+				options.pipe = `\\.\pipe\YimeBroker.18uCN55Acceptance.v1.offline-startup`
+				if installed18uidentity.Acceptance {
+					options.pipe = `\\.\pipe\YimeBroker.18uTouch.v1.offline-startup`
+				}
 			case "bare-prefix":
-				options.pipe = `\\.\pipe\YimeBroker.18uTouch.v1.`
+				options.pipe = testPipePrefix
 			case "zero-pid":
 				options.pid = 0
 			case "overflow-pid":

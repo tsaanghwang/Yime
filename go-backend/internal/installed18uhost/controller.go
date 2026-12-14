@@ -2,6 +2,8 @@
 // It never registers, enables, removes, or recovers an installed product.
 package installed18uhost
 
+import "github.com/tsaanghwang/Yime/go-backend/internal/installed18uidentity"
+
 import("bufio";"context";"crypto/rand";"encoding/hex";"encoding/json";"errors";"io";"os";"path/filepath";"strconv";"strings";"sync";"time")
 const Confirm="once-installed-18u-host"
 type Options struct{Root, ManifestSHA256, EvidenceDir, Confirmation string}
@@ -46,7 +48,7 @@ func Run(parent context.Context,o Options,start StartFunc)(report Report){
  report.Stage="host-start"
  host,e:=start(ctx,filepath.Join(root,filepath.FromSlash(HostPath)),nil,o.EvidenceDir,&hostErr);if e!=nil{return};hostDone:=false;defer func(){if !hostDone{host.Stop()}}()
  report.HostPID=host.PID();if report.HostPID<=0{return}
- nonce:=make([]byte,16);if _,e=rand.Read(nonce);e!=nil{return};pipe:=`\\.\pipe\YimeBroker.18uTouch.v1.installed-check-`+hex.EncodeToString(nonce)
+ nonce:=make([]byte,16);if _,e=rand.Read(nonce);e!=nil{return};pipe:=`\\.\pipe\`+installed18uidentity.BrokerFamily+".installed-check-"+hex.EncodeToString(nonce)
  report.Stage="broker-start"
  broker,e:=start(ctx,filepath.Join(root,filepath.FromSlash(BrokerPath)),[]string{"--root",filepath.Join(root,"source"),"--data-dir",filepath.Join(root,"data"),"--pipe-name",pipe,"--tip-host-pid",strconv.Itoa(report.HostPID)},o.EvidenceDir,&brokerErr);if e!=nil{return};brokerDone:=false;defer func(){if !brokerDone{broker.Stop()}}()
  report.BrokerPID=broker.PID();if report.BrokerPID<=0||report.BrokerPID==report.HostPID{return}

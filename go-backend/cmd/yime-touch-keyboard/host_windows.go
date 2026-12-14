@@ -26,39 +26,45 @@ func currentHostTarget(own uintptr) hostTarget {
 	}
 	return hostTarget{t.Window, t.Focus, pid, uint32(thread)}
 }
+
+// The installed route is chosen once, before discovery. Its only output
+// capability is the verified TSF session, including after a focus change.
+func (a *ui) sendInstalledEdit(t hostTarget, o tk.Output) error {
+	if a.host.current() != t {
+		return hostEditNotSent{fmt.Errorf("绑定目标身份已变化，未发送")}
+	}
+	if a.tsf == nil {
+		return hostEditNotSent{fmt.Errorf("尚未连接当前正文，请选择专用18u输入法")}
+	}
+	text, key, extend, err := tsfEdit(o)
+	if err != nil {
+		return hostEditNotSent{err}
+	}
+	return a.sendEdit(text, key, extend)
+}
+
 func (a *ui) initHost() {
 	a.host = &deliveryGate{current: func() hostTarget { return currentHostTarget(a.h) }}
-	a.host.send = func(t hostTarget, o tk.Output) error {
-		if currentHostTarget(a.h) != t {
-			err := fmt.Errorf("绑定目标身份已变化，未发送")
-			if a.o.InstalledTSF {
-				return hostEditNotSent{err}
-			}
-			return err
-		}
-		if a.o.InstalledTSF {
-			if a.tsf == nil {
-				return hostEditNotSent{fmt.Errorf("尚未连接当前正文，请选择专用18u输入法")}
-			}
-			text, key, extend, err := tsfEdit(o)
-			if err != nil {
-				return hostEditNotSent{err}
-			}
-			return a.tsf.Edit(text, key, extend)
-		}
-		return sendOutputTo(o, target{t.Window, t.Focus})
-	}
-	a.status = "请在目标文本区点光标，再点“绑定目标”；组合不会自动提交"
 	if a.o.InstalledTSF {
+		a.host.send = a.sendInstalledEdit
+		trace := a.edits.trace
 		a.follow = newFocusFollower(func(t hostTarget) (frontendSession, error) {
-			client, err := tsffrontend.Dial(t.Process, t.Thread, uint64(t.Window), uint64(t.Focus))
+			client, err := tsffrontend.DialWithTrace(t.Process, t.Thread, uint64(t.Window), uint64(t.Focus), trace)
 			if err != nil {
 				return nil, err
 			}
 			return client, nil
 		})
 		a.status = "请在目标应用选择独立18u输入法并点正文；键盘自动跟随，失败不补发"
+		return
 	}
+	a.host.send = func(t hostTarget, o tk.Output) error {
+		if currentHostTarget(a.h) != t {
+			return fmt.Errorf("绑定目标身份已变化，未发送")
+		}
+		return sendOutputTo(o, target{t.Window, t.Focus})
+	}
+	a.status = "请在目标文本区点光标，再点“绑定目标”；组合不会自动提交"
 }
 
 // Pump already queued focus callbacks before validating an action/commit. UI
@@ -81,6 +87,7 @@ func pumpHostMessages() bool {
 	return false
 }
 func (a *ui) loseHostFocus(reason string) {
+	a.traceUI("revoke")
 	if a.follow != nil {
 		a.follow.revoke()
 	}
@@ -126,7 +133,16 @@ func (a *ui) hostSink(ticket deliveryTicket, generation uint64) {
 			o.Text = ""
 			o.Key = "Tab"
 		}
-		return a.host.deliver(ticket, id, o)
+		a.traceUI("submit")
+		err := a.host.deliver(ticket, id, o)
+		if err == nil {
+			a.traceUI("confirmed")
+		} else if a.host.blocked {
+			a.traceUI("review")
+		} else {
+			a.traceUI("not-sent")
+		}
+		return err
 	}
 }
 func (a *ui) bindHost() error {

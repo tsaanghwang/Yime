@@ -1,4 +1,5 @@
 #include "CompositionEditSession.h"
+#include "ConfirmedTextCommit.h"
 
 #include <atomic>
 #include <new>
@@ -161,27 +162,9 @@ private:
 
     HRESULT Commit(TfEditCookie cookie, const std::wstring& text) {
         if (!*composition_) {
-            ITfInsertAtSelection* insertion = nullptr;
-            HRESULT result = context_->QueryInterface(__uuidof(ITfInsertAtSelection), reinterpret_cast<void**>(&insertion));
-            if (FAILED(result)) return result;
-            // Request the inserted range even though the one-shot commit does
-            // not retain it. This is supported by both the TSF document-manager
-            // context used by the regression and real Word text stores.
-            ITfRange* inserted = nullptr;
-            result = insertion->InsertTextAtSelection(cookie, 0, text.data(),
-                                                      static_cast<LONG>(text.size()), &inserted);
-            if (SUCCEEDED(result) && inserted) {
-                result = inserted->Collapse(cookie, TF_ANCHOR_END);
-                if (SUCCEEDED(result)) {
-                    TF_SELECTION selection{};
-                    selection.range = inserted;
-                    selection.style.ase = TF_AE_NONE;
-                    result = context_->SetSelection(cookie, 1, &selection);
-                }
-            }
-            if (inserted) inserted->Release();
-            insertion->Release();
-            return result;
+            // The broker execution guard is checked by DoEditSession.
+            return CommitConfirmedText(context_, cookie, text, InsertedRange::AllowMissing,
+                                       [] { return true; }, [](CommitStep, HRESULT) {});
         }
         return EndComposition(cookie, text);
     }

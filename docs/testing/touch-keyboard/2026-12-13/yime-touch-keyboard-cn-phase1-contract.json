@@ -1,0 +1,2902 @@
+{
+  "schemaVersion": 1,
+  "status": "preview-contract-not-runtime",
+  "geometrySource": {
+    "file": "yime-touch-keyboard-layout-cn-custom-matrix.json",
+    "sha256": "7622e38dab7fc7c559408b35865c7bbeb375ef49fe9661ba0d1cf90f4b38f663",
+    "boundsU": [
+      18,
+      5.5
+    ],
+    "unitMm": 19.05,
+    "indexing": "one-based rows excluding metadata; keys exclude property objects"
+  },
+  "encodingRegistry": {
+    "file": "prototypes/touch-terminal/encoding/yime_yinyuan_layout.json",
+    "sha256": "204ad95ca20444948d4646dc3bd4ab617271417def6613c569da08d6a15e530b",
+    "map": "input_id_to_key",
+    "idCount": 75,
+    "scope": "isolated concept-keyboard experiment"
+  },
+  "phase1": {
+    "mode": "local-memory-preview",
+    "defaultEnabled": false,
+    "standaloneStatusRow": false,
+    "candidateCollapsedHeightU": 0.5,
+    "candidatePlacement": "reuse-top-half-row",
+    "numberSelectsCandidate": false,
+    "horizontalFit": "stretch-x-only",
+    "height": "physical-calibration",
+    "inputContextWrites": false
+  },
+  "layerByState": {
+    "unlocked": {
+      "plain": "bottomLeft",
+      "Shift": "topLeft",
+      "AltGr": "bottomRight",
+      "ShiftAndAltGr": "reject"
+    },
+    "shiftLock": {
+      "plain": "topLeft",
+      "Shift": "topLeft",
+      "AltGr": "topLeft",
+      "ShiftAndAltGr": "topLeft"
+    },
+    "altGrLock": {
+      "plain": "bottomRight",
+      "Shift": "bottomRight",
+      "AltGr": "bottomRight",
+      "ShiftAndAltGr": "bottomRight"
+    }
+  },
+  "lockKeyTransitions": {
+    "unlocked": {
+      "tap": "shiftLock",
+      "AltGrTap": "altGrLock"
+    },
+    "shiftLock": {
+      "tap": "unlocked",
+      "AltGrTap": "altGrLock"
+    },
+    "altGrLock": {
+      "tap": "shiftLock",
+      "AltGrTap": "unlocked"
+    }
+  },
+  "candidates": {
+    "collapsedIcon": "⋯",
+    "expandedIcon": "⋮⋮⋮",
+    "initial": "singleRow",
+    "dragCommits": false,
+    "pageKeys": "scroll-one-viewport",
+    "backendPaging": "unchanged"
+  },
+  "keys": [
+    {
+      "source": {
+        "row": 1,
+        "key": 1
+      },
+      "rectU": [
+        0,
+        0,
+        0.5,
+        0.5
+      ],
+      "id": "CN.CTL.settings",
+      "legend": "⚙",
+      "action": {
+        "kind": "command",
+        "value": "settings"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 1,
+        "key": 2
+      },
+      "rectU": [
+        0.5,
+        0,
+        0.5,
+        0.5
+      ],
+      "id": "CN.CTL.emoji",
+      "legend": "☺",
+      "action": {
+        "kind": "command",
+        "value": "emoji"
+      },
+      "phase1": "deferred"
+    },
+    {
+      "source": {
+        "row": 1,
+        "key": 3
+      },
+      "rectU": [
+        1.0,
+        0,
+        0.5,
+        0.5
+      ],
+      "id": "CN.CTL.candidateToggleLeft",
+      "legend": "⋯",
+      "action": {
+        "kind": "command",
+        "value": "candidateToggle"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 1,
+        "key": 4
+      },
+      "rectU": [
+        16.5,
+        0,
+        0.5,
+        0.5
+      ],
+      "id": "CN.CTL.candidateToggleRight",
+      "legend": "⋯",
+      "action": {
+        "kind": "command",
+        "value": "candidateToggle"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 1,
+        "key": 5
+      },
+      "rectU": [
+        17.0,
+        0,
+        0.5,
+        0.5
+      ],
+      "id": "CN.CTL.compactMode",
+      "legend": "⌨",
+      "action": {
+        "kind": "command",
+        "value": "compactMode"
+      },
+      "phase1": "deferred"
+    },
+    {
+      "source": {
+        "row": 1,
+        "key": 6
+      },
+      "rectU": [
+        17.5,
+        0,
+        0.5,
+        0.5
+      ],
+      "id": "CN.CTL.hideToTray",
+      "legend": "⌧",
+      "action": {
+        "kind": "command",
+        "value": "hideToTray"
+      },
+      "phase1": "deferred"
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 1
+      },
+      "rectU": [
+        0,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N25",
+      "layers": {
+        "topLeft": {
+          "legend": "~",
+          "action": {
+            "kind": "literal",
+            "value": "~"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N25",
+          "action": {
+            "kind": "encode",
+            "value": "N25"
+          }
+        },
+        "bottomRight": {
+          "legend": "~",
+          "action": {
+            "kind": "literal",
+            "value": "~"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "∼"
+            },
+            {
+              "kind": "literal",
+              "value": "∽"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 2
+      },
+      "rectU": [
+        1,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N22",
+      "layers": {
+        "topLeft": {
+          "legend": "`",
+          "action": {
+            "kind": "literal",
+            "value": "`"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N22",
+          "action": {
+            "kind": "encode",
+            "value": "N22"
+          }
+        },
+        "bottomRight": {
+          "legend": "`",
+          "action": {
+            "kind": "literal",
+            "value": "`"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 3
+      },
+      "rectU": [
+        2,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N20",
+      "layers": {
+        "topLeft": {
+          "legend": "!",
+          "action": {
+            "kind": "literal",
+            "value": "!"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N20",
+          "action": {
+            "kind": "encode",
+            "value": "N20"
+          }
+        },
+        "bottomRight": {
+          "legend": "!",
+          "action": {
+            "kind": "literal",
+            "value": "!"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "！"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 4
+      },
+      "rectU": [
+        3,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N10",
+      "layers": {
+        "topLeft": {
+          "legend": "\"",
+          "action": {
+            "kind": "literal",
+            "value": "\""
+          }
+        },
+        "bottomLeft": {
+          "legend": "N10",
+          "action": {
+            "kind": "encode",
+            "value": "N10"
+          }
+        },
+        "bottomRight": {
+          "legend": "\"",
+          "action": {
+            "kind": "literal",
+            "value": "\""
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "“"
+            },
+            {
+              "kind": "literal",
+              "value": "”"
+            },
+            {
+              "kind": "literal",
+              "value": "´"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 5
+      },
+      "rectU": [
+        4,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N09",
+      "layers": {
+        "topLeft": {
+          "legend": "1",
+          "action": {
+            "kind": "literal",
+            "value": "1"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N09",
+          "action": {
+            "kind": "encode",
+            "value": "N09"
+          }
+        },
+        "bottomRight": {
+          "legend": "1",
+          "action": {
+            "kind": "literal",
+            "value": "1"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 6
+      },
+      "rectU": [
+        5,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M24",
+      "layers": {
+        "topLeft": {
+          "legend": "2",
+          "action": {
+            "kind": "literal",
+            "value": "2"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M24",
+          "action": {
+            "kind": "encode",
+            "value": "M24"
+          }
+        },
+        "bottomRight": {
+          "legend": "2",
+          "action": {
+            "kind": "literal",
+            "value": "2"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 7
+      },
+      "rectU": [
+        6,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M23",
+      "layers": {
+        "topLeft": {
+          "legend": "3",
+          "action": {
+            "kind": "literal",
+            "value": "3"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M23",
+          "action": {
+            "kind": "encode",
+            "value": "M23"
+          }
+        },
+        "bottomRight": {
+          "legend": "3",
+          "action": {
+            "kind": "literal",
+            "value": "3"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 8
+      },
+      "rectU": [
+        7,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M22",
+      "layers": {
+        "topLeft": {
+          "legend": "4",
+          "action": {
+            "kind": "literal",
+            "value": "4"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M22",
+          "action": {
+            "kind": "encode",
+            "value": "M22"
+          }
+        },
+        "bottomRight": {
+          "legend": "4",
+          "action": {
+            "kind": "literal",
+            "value": "4"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 9
+      },
+      "rectU": [
+        8,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N04",
+      "layers": {
+        "topLeft": {
+          "legend": "5",
+          "action": {
+            "kind": "literal",
+            "value": "5"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N04",
+          "action": {
+            "kind": "encode",
+            "value": "N04"
+          }
+        },
+        "bottomRight": {
+          "legend": "5",
+          "action": {
+            "kind": "literal",
+            "value": "5"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 10
+      },
+      "rectU": [
+        9,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N05",
+      "layers": {
+        "topLeft": {
+          "legend": "6",
+          "action": {
+            "kind": "literal",
+            "value": "6"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N05",
+          "action": {
+            "kind": "encode",
+            "value": "N05"
+          }
+        },
+        "bottomRight": {
+          "legend": "6",
+          "action": {
+            "kind": "literal",
+            "value": "6"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 11
+      },
+      "rectU": [
+        10,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M19",
+      "layers": {
+        "topLeft": {
+          "legend": "7",
+          "action": {
+            "kind": "literal",
+            "value": "7"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M19",
+          "action": {
+            "kind": "encode",
+            "value": "M19"
+          }
+        },
+        "bottomRight": {
+          "legend": "7",
+          "action": {
+            "kind": "literal",
+            "value": "7"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 12
+      },
+      "rectU": [
+        11,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M20",
+      "layers": {
+        "topLeft": {
+          "legend": "8",
+          "action": {
+            "kind": "literal",
+            "value": "8"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M20",
+          "action": {
+            "kind": "encode",
+            "value": "M20"
+          }
+        },
+        "bottomRight": {
+          "legend": "8",
+          "action": {
+            "kind": "literal",
+            "value": "8"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 13
+      },
+      "rectU": [
+        12,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M21",
+      "layers": {
+        "topLeft": {
+          "legend": "9",
+          "action": {
+            "kind": "literal",
+            "value": "9"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M21",
+          "action": {
+            "kind": "encode",
+            "value": "M21"
+          }
+        },
+        "bottomRight": {
+          "legend": "9",
+          "action": {
+            "kind": "literal",
+            "value": "9"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 14
+      },
+      "rectU": [
+        13,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N16",
+      "layers": {
+        "topLeft": {
+          "legend": "0",
+          "action": {
+            "kind": "literal",
+            "value": "0"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N16",
+          "action": {
+            "kind": "encode",
+            "value": "N16"
+          }
+        },
+        "bottomRight": {
+          "legend": "0",
+          "action": {
+            "kind": "literal",
+            "value": "0"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 15
+      },
+      "rectU": [
+        14,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N17",
+      "layers": {
+        "topLeft": {
+          "legend": "-",
+          "action": {
+            "kind": "literal",
+            "value": "-"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N17",
+          "action": {
+            "kind": "encode",
+            "value": "N17"
+          }
+        },
+        "bottomRight": {
+          "legend": "-",
+          "action": {
+            "kind": "literal",
+            "value": "-"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "−"
+            },
+            {
+              "kind": "literal",
+              "value": "—"
+            },
+            {
+              "kind": "literal",
+              "value": "–"
+            },
+            {
+              "kind": "literal",
+              "value": "‒"
+            },
+            {
+              "kind": "literal",
+              "value": "_"
+            },
+            {
+              "kind": "literal",
+              "value": "¯"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 16
+      },
+      "rectU": [
+        15,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N13",
+      "layers": {
+        "topLeft": {
+          "legend": "+",
+          "action": {
+            "kind": "literal",
+            "value": "+"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N13",
+          "action": {
+            "kind": "encode",
+            "value": "N13"
+          }
+        },
+        "bottomRight": {
+          "legend": "+",
+          "action": {
+            "kind": "literal",
+            "value": "+"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 17
+      },
+      "rectU": [
+        16,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N15",
+      "layers": {
+        "topLeft": {
+          "legend": "|",
+          "action": {
+            "kind": "literal",
+            "value": "|"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N15",
+          "action": {
+            "kind": "encode",
+            "value": "N15"
+          }
+        },
+        "bottomRight": {
+          "legend": "|",
+          "action": {
+            "kind": "literal",
+            "value": "|"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 2,
+        "key": 18
+      },
+      "rectU": [
+        17,
+        0.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N27",
+      "layers": {
+        "topLeft": {
+          "legend": "_",
+          "action": {
+            "kind": "literal",
+            "value": "_"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N27",
+          "action": {
+            "kind": "encode",
+            "value": "N27"
+          }
+        },
+        "bottomRight": {
+          "legend": "_",
+          "action": {
+            "kind": "literal",
+            "value": "_"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 1
+      },
+      "rectU": [
+        0,
+        1.5,
+        1.75,
+        1
+      ],
+      "id": "CN.CTL.tab",
+      "legend": "Tab",
+      "action": {
+        "kind": "command",
+        "value": "tab"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 2
+      },
+      "rectU": [
+        1.75,
+        1.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N21",
+      "layers": {
+        "topLeft": {
+          "legend": "^",
+          "action": {
+            "kind": "literal",
+            "value": "^"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N21",
+          "action": {
+            "kind": "encode",
+            "value": "N21"
+          }
+        },
+        "bottomRight": {
+          "legend": "^",
+          "action": {
+            "kind": "literal",
+            "value": "^"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "ˇ"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 3
+      },
+      "rectU": [
+        2.75,
+        1.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N11",
+      "layers": {
+        "topLeft": {
+          "legend": "*",
+          "action": {
+            "kind": "literal",
+            "value": "*"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N11",
+          "action": {
+            "kind": "encode",
+            "value": "N11"
+          }
+        },
+        "bottomRight": {
+          "legend": "*",
+          "action": {
+            "kind": "literal",
+            "value": "*"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "×"
+            },
+            {
+              "kind": "literal",
+              "value": "⋅"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 4
+      },
+      "rectU": [
+        3.75,
+        1.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M28",
+      "layers": {
+        "topLeft": {
+          "legend": "M25",
+          "action": {
+            "kind": "encode",
+            "value": "M25"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M28",
+          "action": {
+            "kind": "encode",
+            "value": "M28"
+          }
+        },
+        "bottomRight": {
+          "legend": "×",
+          "action": {
+            "kind": "literal",
+            "value": "×"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 5
+      },
+      "rectU": [
+        4.75,
+        1.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M15",
+      "layers": {
+        "topLeft": {
+          "legend": "R15",
+          "action": {
+            "kind": "encode",
+            "value": "R15"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M15",
+          "action": {
+            "kind": "encode",
+            "value": "M15"
+          }
+        },
+        "bottomRight": {
+          "legend": "⋅",
+          "action": {
+            "kind": "literal",
+            "value": "⋅"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 6
+      },
+      "rectU": [
+        5.75,
+        1.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M14",
+      "layers": {
+        "topLeft": {
+          "legend": "R14",
+          "action": {
+            "kind": "encode",
+            "value": "R14"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M14",
+          "action": {
+            "kind": "encode",
+            "value": "M14"
+          }
+        },
+        "bottomRight": {
+          "legend": "√",
+          "action": {
+            "kind": "literal",
+            "value": "√"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 7
+      },
+      "rectU": [
+        6.75,
+        1.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M13",
+      "layers": {
+        "topLeft": {
+          "legend": "R13",
+          "action": {
+            "kind": "encode",
+            "value": "R13"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M13",
+          "action": {
+            "kind": "encode",
+            "value": "M13"
+          }
+        },
+        "bottomRight": {
+          "legend": "￥",
+          "action": {
+            "kind": "literal",
+            "value": "￥"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "¥"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 8
+      },
+      "rectU": [
+        7.75,
+        1.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N03",
+      "layers": {
+        "topLeft": {
+          "legend": "\\",
+          "action": {
+            "kind": "literal",
+            "value": "\\"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N03",
+          "action": {
+            "kind": "encode",
+            "value": "N03"
+          }
+        },
+        "bottomRight": {
+          "legend": "\\",
+          "action": {
+            "kind": "literal",
+            "value": "\\"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 9
+      },
+      "rectU": [
+        9.25,
+        1.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N06",
+      "layers": {
+        "topLeft": {
+          "legend": "/",
+          "action": {
+            "kind": "literal",
+            "value": "/"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N06",
+          "action": {
+            "kind": "encode",
+            "value": "N06"
+          }
+        },
+        "bottomRight": {
+          "legend": "/",
+          "action": {
+            "kind": "literal",
+            "value": "/"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "÷"
+            },
+            {
+              "kind": "literal",
+              "value": "⁄"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 10
+      },
+      "rectU": [
+        10.25,
+        1.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M04",
+      "layers": {
+        "topLeft": {
+          "legend": "R16",
+          "action": {
+            "kind": "encode",
+            "value": "R16"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M04",
+          "action": {
+            "kind": "encode",
+            "value": "M04"
+          }
+        },
+        "bottomRight": {
+          "legend": "÷",
+          "action": {
+            "kind": "literal",
+            "value": "÷"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 11
+      },
+      "rectU": [
+        11.25,
+        1.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M05",
+      "layers": {
+        "topLeft": {
+          "legend": "R17",
+          "action": {
+            "kind": "encode",
+            "value": "R17"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M05",
+          "action": {
+            "kind": "encode",
+            "value": "M05"
+          }
+        },
+        "bottomRight": {
+          "legend": "⁄",
+          "action": {
+            "kind": "literal",
+            "value": "⁄"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 12
+      },
+      "rectU": [
+        12.25,
+        1.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M06",
+      "layers": {
+        "topLeft": {
+          "legend": "R18",
+          "action": {
+            "kind": "encode",
+            "value": "R18"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M06",
+          "action": {
+            "kind": "encode",
+            "value": "M06"
+          }
+        },
+        "bottomRight": {
+          "legend": "%",
+          "action": {
+            "kind": "literal",
+            "value": "%"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 13
+      },
+      "rectU": [
+        13.25,
+        1.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M31",
+      "layers": {
+        "topLeft": {
+          "legend": ":",
+          "action": {
+            "kind": "literal",
+            "value": ":"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M31",
+          "action": {
+            "kind": "encode",
+            "value": "M31"
+          }
+        },
+        "bottomRight": {
+          "legend": ":",
+          "action": {
+            "kind": "literal",
+            "value": ":"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "："
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 14
+      },
+      "rectU": [
+        14.25,
+        1.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N18",
+      "layers": {
+        "topLeft": {
+          "legend": "{",
+          "action": {
+            "kind": "literal",
+            "value": "{"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N18",
+          "action": {
+            "kind": "encode",
+            "value": "N18"
+          }
+        },
+        "bottomRight": {
+          "legend": "{",
+          "action": {
+            "kind": "literal",
+            "value": "{"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 15
+      },
+      "rectU": [
+        15.25,
+        1.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N14",
+      "layers": {
+        "topLeft": {
+          "legend": "}",
+          "action": {
+            "kind": "literal",
+            "value": "}"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N14",
+          "action": {
+            "kind": "encode",
+            "value": "N14"
+          }
+        },
+        "bottomRight": {
+          "legend": "}",
+          "action": {
+            "kind": "literal",
+            "value": "}"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 3,
+        "key": 16
+      },
+      "rectU": [
+        16.25,
+        1.5,
+        1.75,
+        1
+      ],
+      "id": "CN.CTL.backspace",
+      "legend": "Backspace",
+      "action": {
+        "kind": "command",
+        "value": "backspace"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 1
+      },
+      "rectU": [
+        0,
+        2.5,
+        1.25,
+        1
+      ],
+      "id": "CN.CTL.escape",
+      "legend": "Escape",
+      "action": {
+        "kind": "command",
+        "value": "escape"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 2
+      },
+      "rectU": [
+        1.25,
+        2.5,
+        1.25,
+        1
+      ],
+      "id": "CN.CTL.levelLock",
+      "legend": "Level Lock",
+      "action": {
+        "kind": "command",
+        "value": "levelLock"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 3
+      },
+      "rectU": [
+        2.5,
+        2.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N26",
+      "layers": {
+        "topLeft": {
+          "legend": "N12",
+          "action": {
+            "kind": "encode",
+            "value": "N12"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N26",
+          "action": {
+            "kind": "encode",
+            "value": "N26"
+          }
+        },
+        "bottomRight": {
+          "legend": "《",
+          "action": {
+            "kind": "literal",
+            "value": "《"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "》"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 4
+      },
+      "rectU": [
+        3.5,
+        2.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M29",
+      "layers": {
+        "topLeft": {
+          "legend": "M26",
+          "action": {
+            "kind": "encode",
+            "value": "M26"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M29",
+          "action": {
+            "kind": "encode",
+            "value": "M29"
+          }
+        },
+        "bottomRight": {
+          "legend": "〈",
+          "action": {
+            "kind": "literal",
+            "value": "〈"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "〉"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 5
+      },
+      "rectU": [
+        4.5,
+        2.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M12",
+      "layers": {
+        "topLeft": {
+          "legend": "R12",
+          "action": {
+            "kind": "encode",
+            "value": "R12"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M12",
+          "action": {
+            "kind": "encode",
+            "value": "M12"
+          }
+        },
+        "bottomRight": {
+          "legend": "…",
+          "action": {
+            "kind": "literal",
+            "value": "…"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 6
+      },
+      "rectU": [
+        5.5,
+        2.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M11",
+      "layers": {
+        "topLeft": {
+          "legend": "R11",
+          "action": {
+            "kind": "encode",
+            "value": "R11"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M11",
+          "action": {
+            "kind": "encode",
+            "value": "M11"
+          }
+        },
+        "bottomRight": {
+          "legend": "〔",
+          "action": {
+            "kind": "literal",
+            "value": "〔"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "〕"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 7
+      },
+      "rectU": [
+        6.5,
+        2.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M10",
+      "layers": {
+        "topLeft": {
+          "legend": "R10",
+          "action": {
+            "kind": "encode",
+            "value": "R10"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M10",
+          "action": {
+            "kind": "encode",
+            "value": "M10"
+          }
+        },
+        "bottomRight": {
+          "legend": "、",
+          "action": {
+            "kind": "literal",
+            "value": "、"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 8
+      },
+      "rectU": [
+        7.5,
+        2.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N02",
+      "layers": {
+        "topLeft": {
+          "legend": ",",
+          "action": {
+            "kind": "literal",
+            "value": ","
+          }
+        },
+        "bottomLeft": {
+          "legend": "N02",
+          "action": {
+            "kind": "encode",
+            "value": "N02"
+          }
+        },
+        "bottomRight": {
+          "legend": ",",
+          "action": {
+            "kind": "literal",
+            "value": ","
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "，"
+            },
+            {
+              "kind": "literal",
+              "value": "、"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 9
+      },
+      "rectU": [
+        9.5,
+        2.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N07",
+      "layers": {
+        "topLeft": {
+          "legend": ".",
+          "action": {
+            "kind": "literal",
+            "value": "."
+          }
+        },
+        "bottomLeft": {
+          "legend": "N07",
+          "action": {
+            "kind": "encode",
+            "value": "N07"
+          }
+        },
+        "bottomRight": {
+          "legend": ".",
+          "action": {
+            "kind": "literal",
+            "value": "."
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "。"
+            },
+            {
+              "kind": "literal",
+              "value": "·"
+            },
+            {
+              "kind": "literal",
+              "value": "•"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 10
+      },
+      "rectU": [
+        10.5,
+        2.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M01",
+      "layers": {
+        "topLeft": {
+          "legend": "R07",
+          "action": {
+            "kind": "encode",
+            "value": "R07"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M01",
+          "action": {
+            "kind": "encode",
+            "value": "M01"
+          }
+        },
+        "bottomRight": {
+          "legend": "。",
+          "action": {
+            "kind": "literal",
+            "value": "。"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 11
+      },
+      "rectU": [
+        11.5,
+        2.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M02",
+      "layers": {
+        "topLeft": {
+          "legend": "R08",
+          "action": {
+            "kind": "encode",
+            "value": "R08"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M02",
+          "action": {
+            "kind": "encode",
+            "value": "M02"
+          }
+        },
+        "bottomRight": {
+          "legend": "·",
+          "action": {
+            "kind": "literal",
+            "value": "·"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 12
+      },
+      "rectU": [
+        12.5,
+        2.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M03",
+      "layers": {
+        "topLeft": {
+          "legend": "R09",
+          "action": {
+            "kind": "encode",
+            "value": "R09"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M03",
+          "action": {
+            "kind": "encode",
+            "value": "M03"
+          }
+        },
+        "bottomRight": {
+          "legend": "•",
+          "action": {
+            "kind": "literal",
+            "value": "•"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 13
+      },
+      "rectU": [
+        13.5,
+        2.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M32",
+      "layers": {
+        "topLeft": {
+          "legend": ";",
+          "action": {
+            "kind": "literal",
+            "value": ";"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M32",
+          "action": {
+            "kind": "encode",
+            "value": "M32"
+          }
+        },
+        "bottomRight": {
+          "legend": ";",
+          "action": {
+            "kind": "literal",
+            "value": ";"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "；"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 14
+      },
+      "rectU": [
+        14.5,
+        2.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N19",
+      "layers": {
+        "topLeft": {
+          "legend": "'",
+          "action": {
+            "kind": "literal",
+            "value": "'"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N19",
+          "action": {
+            "kind": "encode",
+            "value": "N19"
+          }
+        },
+        "bottomRight": {
+          "legend": "'",
+          "action": {
+            "kind": "literal",
+            "value": "'"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "‘"
+            },
+            {
+              "kind": "literal",
+              "value": "’"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 15
+      },
+      "rectU": [
+        15.5,
+        2.5,
+        1.25,
+        1
+      ],
+      "id": "CN.CTL.enter",
+      "legend": "Enter",
+      "action": {
+        "kind": "command",
+        "value": "enter"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 4,
+        "key": 16
+      },
+      "rectU": [
+        16.75,
+        2.5,
+        1.25,
+        1
+      ],
+      "id": "CN.CTL.delete",
+      "legend": "Delete",
+      "action": {
+        "kind": "command",
+        "value": "delete"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 1
+      },
+      "rectU": [
+        0,
+        3.5,
+        1.25,
+        1
+      ],
+      "id": "CN.CTL.selectAll",
+      "legend": "全选",
+      "action": {
+        "kind": "command",
+        "value": "selectAll"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 2
+      },
+      "rectU": [
+        1.25,
+        3.5,
+        1.75,
+        1
+      ],
+      "id": "CN.CTL.shiftLeft",
+      "legend": "Shift",
+      "action": {
+        "kind": "command",
+        "value": "shiftLeft"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 3
+      },
+      "rectU": [
+        3.0,
+        3.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M30",
+      "layers": {
+        "topLeft": {
+          "legend": "M27",
+          "action": {
+            "kind": "encode",
+            "value": "M27"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M30",
+          "action": {
+            "kind": "encode",
+            "value": "M30"
+          }
+        },
+        "bottomRight": {
+          "legend": "¯",
+          "action": {
+            "kind": "literal",
+            "value": "¯"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 4
+      },
+      "rectU": [
+        4.0,
+        3.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M18",
+      "layers": {
+        "topLeft": {
+          "legend": "R06",
+          "action": {
+            "kind": "encode",
+            "value": "R06"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M18",
+          "action": {
+            "kind": "encode",
+            "value": "M18"
+          }
+        },
+        "bottomRight": {
+          "legend": "—",
+          "action": {
+            "kind": "literal",
+            "value": "—"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 5
+      },
+      "rectU": [
+        5.0,
+        3.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M17",
+      "layers": {
+        "topLeft": {
+          "legend": "R05",
+          "action": {
+            "kind": "encode",
+            "value": "R05"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M17",
+          "action": {
+            "kind": "encode",
+            "value": "M17"
+          }
+        },
+        "bottomRight": {
+          "legend": "–",
+          "action": {
+            "kind": "literal",
+            "value": "–"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 6
+      },
+      "rectU": [
+        6.0,
+        3.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M16",
+      "layers": {
+        "topLeft": {
+          "legend": "R04",
+          "action": {
+            "kind": "encode",
+            "value": "R04"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M16",
+          "action": {
+            "kind": "encode",
+            "value": "M16"
+          }
+        },
+        "bottomRight": {
+          "legend": "−",
+          "action": {
+            "kind": "literal",
+            "value": "−"
+          }
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 7
+      },
+      "rectU": [
+        7.0,
+        3.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N01",
+      "layers": {
+        "topLeft": {
+          "legend": "[",
+          "action": {
+            "kind": "literal",
+            "value": "["
+          }
+        },
+        "bottomLeft": {
+          "legend": "N01",
+          "action": {
+            "kind": "encode",
+            "value": "N01"
+          }
+        },
+        "bottomRight": {
+          "legend": "[",
+          "action": {
+            "kind": "literal",
+            "value": "["
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "【"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 8
+      },
+      "rectU": [
+        8.0,
+        3.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N24",
+      "layers": {
+        "topLeft": {
+          "legend": "]",
+          "action": {
+            "kind": "literal",
+            "value": "]"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N24",
+          "action": {
+            "kind": "encode",
+            "value": "N24"
+          }
+        },
+        "bottomRight": {
+          "legend": "]",
+          "action": {
+            "kind": "literal",
+            "value": "]"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "】"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 9
+      },
+      "rectU": [
+        9.0,
+        3.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N23",
+      "layers": {
+        "topLeft": {
+          "legend": "(",
+          "action": {
+            "kind": "literal",
+            "value": "("
+          }
+        },
+        "bottomLeft": {
+          "legend": "N23",
+          "action": {
+            "kind": "encode",
+            "value": "N23"
+          }
+        },
+        "bottomRight": {
+          "legend": "(",
+          "action": {
+            "kind": "literal",
+            "value": "("
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "（"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 10
+      },
+      "rectU": [
+        10.0,
+        3.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.N08",
+      "layers": {
+        "topLeft": {
+          "legend": ")",
+          "action": {
+            "kind": "literal",
+            "value": ")"
+          }
+        },
+        "bottomLeft": {
+          "legend": "N08",
+          "action": {
+            "kind": "encode",
+            "value": "N08"
+          }
+        },
+        "bottomRight": {
+          "legend": ")",
+          "action": {
+            "kind": "literal",
+            "value": ")"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "）"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 11
+      },
+      "rectU": [
+        11.0,
+        3.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M07",
+      "layers": {
+        "topLeft": {
+          "legend": "<",
+          "action": {
+            "kind": "literal",
+            "value": "<"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M07",
+          "action": {
+            "kind": "encode",
+            "value": "M07"
+          }
+        },
+        "bottomRight": {
+          "legend": "<",
+          "action": {
+            "kind": "literal",
+            "value": "<"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "≤"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 12
+      },
+      "rectU": [
+        12.0,
+        3.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M08",
+      "layers": {
+        "topLeft": {
+          "legend": "=",
+          "action": {
+            "kind": "literal",
+            "value": "="
+          }
+        },
+        "bottomLeft": {
+          "legend": "M08",
+          "action": {
+            "kind": "encode",
+            "value": "M08"
+          }
+        },
+        "bottomRight": {
+          "legend": "=",
+          "action": {
+            "kind": "literal",
+            "value": "="
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "≠"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 13
+      },
+      "rectU": [
+        13.0,
+        3.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M09",
+      "layers": {
+        "topLeft": {
+          "legend": ">",
+          "action": {
+            "kind": "literal",
+            "value": ">"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M09",
+          "action": {
+            "kind": "encode",
+            "value": "M09"
+          }
+        },
+        "bottomRight": {
+          "legend": ">",
+          "action": {
+            "kind": "literal",
+            "value": ">"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "≥"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 14
+      },
+      "rectU": [
+        14.0,
+        3.5,
+        1,
+        1
+      ],
+      "id": "CN.SOUND.M33",
+      "layers": {
+        "topLeft": {
+          "legend": "?",
+          "action": {
+            "kind": "literal",
+            "value": "?"
+          }
+        },
+        "bottomLeft": {
+          "legend": "M33",
+          "action": {
+            "kind": "encode",
+            "value": "M33"
+          }
+        },
+        "bottomRight": {
+          "legend": "?",
+          "action": {
+            "kind": "literal",
+            "value": "?"
+          },
+          "popup": [
+            {
+              "kind": "literal",
+              "value": "？"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 15
+      },
+      "rectU": [
+        15.0,
+        3.5,
+        1.75,
+        1
+      ],
+      "id": "CN.CTL.shiftRight",
+      "legend": "Shift",
+      "action": {
+        "kind": "command",
+        "value": "shiftRight"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 5,
+        "key": 16
+      },
+      "rectU": [
+        16.75,
+        3.5,
+        1.25,
+        1
+      ],
+      "id": "CN.CTL.selectionMode",
+      "legend": "选择",
+      "action": {
+        "kind": "command",
+        "value": "selectionMode"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 1
+      },
+      "rectU": [
+        0,
+        4.5,
+        1,
+        1
+      ],
+      "id": "CN.CTL.ctrl",
+      "legend": "Ctrl",
+      "action": {
+        "kind": "command",
+        "value": "ctrl"
+      },
+      "phase1": "deferred"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 2
+      },
+      "rectU": [
+        1,
+        4.5,
+        1,
+        1
+      ],
+      "id": "CN.CTL.pageUp",
+      "legend": "Page Up",
+      "action": {
+        "kind": "command",
+        "value": "pageUp"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 3
+      },
+      "rectU": [
+        2,
+        4.5,
+        1,
+        1
+      ],
+      "id": "CN.CTL.pageDown",
+      "legend": "Page Down",
+      "action": {
+        "kind": "command",
+        "value": "pageDown"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 4
+      },
+      "rectU": [
+        3,
+        4.5,
+        1,
+        1
+      ],
+      "id": "CN.CTL.alt",
+      "legend": "Alt",
+      "action": {
+        "kind": "command",
+        "value": "alt"
+      },
+      "phase1": "deferred"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 5
+      },
+      "rectU": [
+        4,
+        4.5,
+        1,
+        1
+      ],
+      "id": "CN.CTL.inputLanguage",
+      "legend": "中文",
+      "action": {
+        "kind": "command",
+        "value": "inputLanguage"
+      },
+      "phase1": "deferred"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 6
+      },
+      "rectU": [
+        5,
+        4.5,
+        1,
+        1
+      ],
+      "id": "CN.CTL.voiceInput",
+      "legend": "🎤",
+      "action": {
+        "kind": "command",
+        "value": "voiceInput"
+      },
+      "phase1": "deferred"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 7
+      },
+      "rectU": [
+        6,
+        4.5,
+        1,
+        1
+      ],
+      "id": "CN.CTL.altGrLeft",
+      "legend": "AltGr",
+      "action": {
+        "kind": "command",
+        "value": "altGrLeft"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 8
+      },
+      "rectU": [
+        7,
+        4.5,
+        2,
+        1
+      ],
+      "id": "CN.CTL.spaceComposition",
+      "legend": "⎵",
+      "action": {
+        "kind": "command",
+        "value": "space"
+      },
+      "phase1": "preview",
+      "displayRole": "compositionAndCandidate"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 9
+      },
+      "rectU": [
+        9,
+        4.5,
+        2,
+        1
+      ],
+      "id": "CN.CTL.spaceStatus",
+      "legend": "⎵",
+      "action": {
+        "kind": "command",
+        "value": "space"
+      },
+      "phase1": "preview",
+      "displayRole": "status"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 10
+      },
+      "rectU": [
+        11,
+        4.5,
+        1,
+        1
+      ],
+      "id": "CN.CTL.altGrRight",
+      "legend": "AltGr",
+      "action": {
+        "kind": "command",
+        "value": "altGrRight"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 11
+      },
+      "rectU": [
+        12,
+        4.5,
+        1,
+        1
+      ],
+      "id": "CN.CTL.home",
+      "legend": "⇤",
+      "action": {
+        "kind": "command",
+        "value": "home"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 12
+      },
+      "rectU": [
+        13,
+        4.5,
+        1,
+        1
+      ],
+      "id": "CN.CTL.arrowLeft",
+      "legend": "←",
+      "action": {
+        "kind": "command",
+        "value": "arrowLeft"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 13
+      },
+      "rectU": [
+        14,
+        4.5,
+        1,
+        1
+      ],
+      "id": "CN.CTL.arrowUp",
+      "legend": "↑",
+      "action": {
+        "kind": "command",
+        "value": "arrowUp"
+      },
+      "phase1": "deferred"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 14
+      },
+      "rectU": [
+        15,
+        4.5,
+        1,
+        1
+      ],
+      "id": "CN.CTL.arrowDown",
+      "legend": "↓",
+      "action": {
+        "kind": "command",
+        "value": "arrowDown"
+      },
+      "phase1": "deferred"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 15
+      },
+      "rectU": [
+        16,
+        4.5,
+        1,
+        1
+      ],
+      "id": "CN.CTL.arrowRight",
+      "legend": "→",
+      "action": {
+        "kind": "command",
+        "value": "arrowRight"
+      },
+      "phase1": "preview"
+    },
+    {
+      "source": {
+        "row": 6,
+        "key": 16
+      },
+      "rectU": [
+        17,
+        4.5,
+        1,
+        1
+      ],
+      "id": "CN.CTL.end",
+      "legend": "⇥",
+      "action": {
+        "kind": "command",
+        "value": "end"
+      },
+      "phase1": "preview"
+    }
+  ]
+}

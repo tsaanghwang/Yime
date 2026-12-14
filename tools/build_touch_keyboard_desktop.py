@@ -17,6 +17,10 @@ ASSETS = (
     'internal_data/yime_syllable_decomposition.tsv',
 )
 PROFILE = 'prototypes/touch-terminal/desktop/profiles/'
+NATIVE_CN_MATRIX = (
+    'docs/testing/touch-keyboard/2026-12-13/yime-touch-keyboard-layout-cn-custom-matrix.json',
+    'docs/testing/touch-keyboard/2026-12-13/yime-touch-keyboard-cn-phase1-contract.json',
+)
 LAUNCHERS = {
     'Start Keyboard.cmd': '',
     'Start Main Area.cmd': '',
@@ -84,7 +88,12 @@ ARM64 包仅交叉构建。未修改已安装输入法、默认输入法或用�
 ''', encoding='utf-8', newline='\n')
 
 
-def build(output: Path, arch: str, data: Path, installed_tsf=False):
+def build(output: Path, arch: str, data: Path, installed_tsf=False, native_cn_candidate=False,
+          cn55_identity=False):
+    if cn55_identity and not native_cn_candidate:
+        raise ValueError('CN55 identity may only be used in a non-installable native CN preflight')
+    if native_cn_candidate and (not installed_tsf or (arch != 'amd64' and not cn55_identity)):
+        raise ValueError('native CN preflight requires installed-TSF; ARM64 requires the isolated CN55 identity')
     if arch not in ('amd64', 'arm64'):
         raise ValueError('desktop frontend requires amd64 or arm64')
     env = build_environment(arch)
@@ -105,6 +114,20 @@ def build(output: Path, arch: str, data: Path, installed_tsf=False):
         guide = ROOT / 'prototypes/touch-terminal/desktop/INSTALLED_TSF.zh-CN.md'
         shutil.copyfile(guide, output / 'USER_GUIDE.zh-CN.md')
         (output / 'README.txt').write_text('18u installed TSF frontend candidate. Install the matching complete package first.\nStart Installed Touch Keyboard.cmd requires its own installation descriptor and active 18u profile.\nStart Local Preview.cmd stays inside the keyboard window. No SendInput fallback.\nSee USER_GUIDE.zh-CN.md. Not physical or ordinary-application acceptance evidence.\n', encoding='utf-8')
+    if native_cn_candidate:
+        for path in NATIVE_CN_MATRIX:
+            dest = output / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / path, dest)
+        # This artifact is not an installer and deliberately supplies no
+        # registered launcher until a separate product identity is verified.
+        (output / 'Start Installed Touch Keyboard.cmd').unlink()
+        (output / 'Start Local Preview.cmd').write_bytes(b'@echo off\r\n"%~dp0YimeTouchKeyboard.exe" --preview --native-cn-phase1 --key-sound click\r\n')
+        (output / 'README.txt').write_text(
+            'Native CN 18u x 5.5u registered-frontend development preflight.\n'
+            'No installer, registration, or approved live host entry is included.\n'
+            'Never copy over a registered installation. Use the local preview or package check only.\n', encoding='utf-8')
+        shutil.copyfile(output / 'README.txt', output / 'USER_GUIDE.zh-CN.md')
     git = ['git', '-c', 'core.fsmonitor=false']
     head = subprocess.check_output(git+['rev-parse','HEAD'], cwd=ROOT, text=True).strip()
     dirty = bool(subprocess.check_output(git+['status','--porcelain'], cwd=ROOT, text=True).strip())
@@ -117,7 +140,10 @@ def build(output: Path, arch: str, data: Path, installed_tsf=False):
     resource_file.write_text(json.dumps(resources, ensure_ascii=False, indent=2)+'\n', encoding='utf-8', newline='\n')
     exe = output/'YimeTouchKeyboard.exe'
     extra = ' -X main.installedTSFOnly=1' if installed_tsf else ''
-    subprocess.run(['go','build','-trimpath',f'-ldflags=-H=windowsgui -X main.portableResourcesSHA256={digest(resource_file)}{extra}',
+    if native_cn_candidate:
+        extra += ' -X main.installedNativeCNPackage=1'
+    tags = ['-tags=yime_cn55_acceptance'] if cn55_identity else []
+    subprocess.run(['go','build','-trimpath',*tags,f'-ldflags=-H=windowsgui -X main.portableResourcesSHA256={digest(resource_file)}{extra}',
                     '-o',str(exe),'./cmd/yime-touch-keyboard'], cwd=ROOT/'go-backend', env=env, check=True)
     manifest = {'schemaVersion': 2, 'scope': 'uninstalled-desktop-touch-keyboard-chinese-experiment',
                 'architecture': 'windows-'+arch, 'sourceCommit': head, 'sourceChanges': dirty,
@@ -158,6 +184,21 @@ def build(output: Path, arch: str, data: Path, installed_tsf=False):
                         defaultMode='installed-tsf-auto-focus', sendInputFallback=False,
                         frontendProtocol={'version': 2, 'pipePrefix': 'Yime18u.Frontend.v2.'},
                         defaultWindowSizing='fit-work-area', physicalCalibrationIndependent=True)
+    if native_cn_candidate:
+        manifest.pop('touchScreenView')
+        manifest.update(scope='native-cn-registered-frontend-preflight-only', defaultLauncher='Start Local Preview.cmd',
+                        defaultMode='local-preview', defaultProfile=None, mainKeyCount=88,
+                        nativeCNBoard={'widthU': 18, 'heightU': 5.5, 'keyCount': 88},
+                        registrationExecuted=False, userMachineExecutionApproved=False,
+                        sideBySideIdentityVerified=False)
+    if cn55_identity:
+        suffix = '-arm64' if arch == 'arm64' else ''
+        candidate = json.loads((ROOT / f'tools/yimecore/18u-cn55-acceptance-product{suffix}.json').read_text(encoding='utf-8'))
+        identity = candidate['identity']
+        manifest.update(scope='native-cn55-side-by-side-identity-preflight-only',
+                        frontendProtocol={'version': 2, 'pipePrefix': identity['frontend_pipe_prefix']},
+                        packageProduct=identity['package_product'],
+                        liveInstallationApproved=False)
     (output/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf-8',newline='\n')
     print(output)
     print('Executable SHA-256:',digest(exe))
@@ -169,5 +210,7 @@ if __name__ == '__main__':
     parser.add_argument('--arch',choices=['amd64','arm64'],default='amd64')
     parser.add_argument('--data-dir',type=Path,default=ROOT/'.generated/touch-keyboard-resources')
     parser.add_argument('--installed-tsf',action='store_true',help='build the independent installed TSF frontend, no SendInput entry')
+    parser.add_argument('--native-cn-candidate',action='store_true',help='build an offline-only x64 registered-frontend preflight candidate')
+    parser.add_argument('--cn55-identity',action='store_true',help='use separate compile-time CN55 identity; still no installer or registration')
     args=parser.parse_args()
-    build(args.output_dir,args.arch,args.data_dir,args.installed_tsf)
+    build(args.output_dir,args.arch,args.data_dir,args.installed_tsf,args.native_cn_candidate,args.cn55_identity)

@@ -22,7 +22,7 @@ type autoUITestSession struct {
 	mu                      sync.Mutex
 	statusErr, editErr      error
 	statuses, edits, closes int
-	texts                   []string
+	texts, keys             []string
 }
 
 func (s *autoUITestSession) Status() error {
@@ -36,6 +36,7 @@ func (s *autoUITestSession) Edit(text, key string, extend bool) error {
 	defer s.mu.Unlock()
 	s.edits++
 	s.texts = append(s.texts, text)
+	s.keys = append(s.keys, key)
 	return s.editErr
 }
 func (s *autoUITestSession) Close() error { s.mu.Lock(); defer s.mu.Unlock(); s.closes++; return nil }
@@ -59,16 +60,8 @@ func autoUIFixture(t *testing.T, dial func(hostTarget) (frontendSession, error))
 	a.follow = newFocusFollower(dial)
 	current := &hostTarget{Window: 11, Focus: 12, Process: 13, Thread: 14}
 	a.host.current = func() hostTarget { return *current }
-	a.host.send = func(_ hostTarget, o tk.Output) error {
-		text, key, extend, err := tsfEdit(o)
-		if err != nil {
-			return err
-		}
-		if a.tsf == nil {
-			return errors.New("missing test session")
-		}
-		return a.tsf.Edit(text, key, extend)
-	}
+	// Keep the production installed sender. Only the focus provider and
+	// the transport peer are test doubles.
 	t.Cleanup(a.stopAutoFocus)
 	return a, current
 }
@@ -84,6 +77,49 @@ func settleAutoUI(t *testing.T, a *ui, now time.Time, condition func() bool) {
 	}
 	t.Fatal("automatic focus fixture did not settle")
 }
+func TestAutoFocusContinuousTextAcrossContexts(t *testing.T) {
+	// A -> B -> A on one HWND, then a different application. No widget
+	// identity or specific sample text is supplied to the session factory.
+	sessions := make(chan frontendSession, 4)
+	a, target := autoUIFixture(t, func(hostTarget) (frontendSession, error) {
+		select {
+		case s := <-sessions:
+			return s, nil
+		default:
+			return nil, errors.New("unexpected discovery")
+		}
+	})
+	now := time.Now()
+	var previous deliveryTicket
+	for visit := 0; visit < 4; visit++ {
+		s := &autoUITestSession{}
+		sessions <- s
+		if visit == 3 {
+			*target = hostTarget{41, 42, 43, 44}
+		}
+		if visit != 0 {
+			a.autoFocusChanged()
+		}
+		now = now.Add(2 * time.Second)
+		settleAutoUI(t, a, now, func() bool { return a.tsf == s })
+		if a.host.valid(previous) {
+			t.Fatal("old session retained authority")
+		}
+		ticket := a.host.ticket()
+		actions := []tk.Output{{Text: "新"}, {Text: "字"}, {Text: "字"}, {Key: "Backspace"}, {Text: " B，😀"}}
+		for i, action := range actions {
+			id := fmt.Sprintf("visit-%d-action-%d", visit, i)
+			if err := a.host.deliver(ticket, id, action); err != nil {
+				t.Fatalf("%s: %v", id, err)
+			}
+			if s.edits != i+1 || s.texts[i] != action.Text || s.keys[i] != action.Key {
+				t.Fatalf("%s: changed payload, lost action or duplicate", id)
+			}
+		}
+		previous = ticket
+	}
+}
+
 func TestAutoFocusDiscoversWithoutButtonAndStatusKeepsComposition(t *testing.T) {
 	s := &autoUITestSession{}
 	a, _ := autoUIFixture(t, func(hostTarget) (frontendSession, error) { return s, nil })
@@ -198,6 +234,59 @@ func TestAutoFocusUnknownSurvivesSwitchSuspendAndAutomaticDiscovery(t *testing.T
 	_, edits, _ = second.counts()
 	if edits != 0 || a.host.blocked || a.preview.snapshot.State.RawInput != "" {
 		t.Fatal("acknowledgement replayed or restored old composition")
+	}
+}
+
+func TestAutoFocusBackspaceThenUnknownNeverReplaysAndFreshInputResumes(t *testing.T) {
+	first, second := &autoUITestSession{}, &autoUITestSession{}
+	next := frontendSession(first)
+	a, _ := autoUIFixture(t, func(hostTarget) (frontendSession, error) { return next, nil })
+	now := time.Now()
+	settleAutoUI(t, a, now, func() bool { return a.tsf == first })
+	press := func() error {
+		return a.preview.apply(tk.Output{Action: tk.Action{Type: "backspace"}, Zone: "main"}, a.preview.stamp())
+	}
+	for i := 0; i < 2; i++ {
+		if err := press(); err != nil || a.host.blocked || a.preview.fault {
+			t.Fatalf("acknowledged Backspace %d blocked input: %v", i+1, err)
+		}
+	}
+	first.mu.Lock()
+	first.editErr = errors.New("synthetic missing Backspace receipt")
+	first.mu.Unlock()
+	if err := press(); err == nil || !a.host.blocked || !a.preview.fault {
+		t.Fatal("unconfirmed Backspace did not pause editing")
+	}
+	if err := press(); err == nil {
+		t.Fatal("another Backspace was permitted while paused")
+	}
+	first.mu.Lock()
+	firstKeys := append([]string(nil), first.keys...)
+	first.mu.Unlock()
+	if fmt.Sprint(firstKeys) != "[Backspace Backspace Backspace]" {
+		t.Fatalf("wrong route or duplicate old operation: %v", firstKeys)
+	}
+
+	next = second
+	a.pollAutoFocus(now.Add(time.Second))
+	if a.tsf == second || !a.host.blocked {
+		t.Fatal("automatic polling cleared uncertainty")
+	}
+	if err := a.bindHost(); err != nil {
+		t.Fatal(err)
+	}
+	settleAutoUI(t, a, now.Add(2*time.Second), func() bool { return a.tsf == second })
+	if _, edits, _ := second.counts(); edits != 0 || a.host.blocked {
+		t.Fatal("review replayed a Backspace")
+	}
+	previewAction(t, a.preview, "input", "a", "")
+	if err := a.preview.selectCandidate(a.preview.candidate(0)); err != nil {
+		t.Fatal(err)
+	}
+	second.mu.Lock()
+	defer second.mu.Unlock()
+	if second.edits != 1 || second.keys[0] != "" || second.texts[0] == "" {
+		t.Fatal("fresh text, not an old deletion, must be delivered exactly once")
 	}
 }
 
@@ -526,5 +615,52 @@ func TestAutoFocusPreSendCancellationFaultRecoversWithoutReview(t *testing.T) {
 	_, edits, _ = second.counts()
 	if edits != 1 {
 		t.Fatal("fresh input did not work after pre-send cancellation")
+	}
+}
+
+func TestRegisteredNativeCNExternalFocusContract(t *testing.T) {
+	first, second := &autoUITestSession{}, &autoUITestSession{}
+	next := frontendSession(first)
+	a, target := autoUIFixture(t, func(hostTarget) (frontendSession, error) { return next, nil })
+	native := nativeCNFixture(t)
+	a.nativeCN, a.s = native.nativeCN, native.s
+	a.o.NativeCN = true
+	a.loseHostFocus("waiting for verified test context")
+	nativeTap(t, a, "CN.SOUND.M06")
+	if a.preview.snapshot.State.RawInput != "" || len(a.preview.editor.text) != 0 {
+		t.Fatal("unbound native input fell back to the local editor")
+	}
+	now := time.Now()
+	settleAutoUI(t, a, now, func() bool { return a.tsf == first })
+	pending := func() (int32, int32, string) {
+		previewAction(t, a.preview, "input", "a", "")
+		r := a.nativeCandidateBox(0, len(a.preview.snapshot.State.Candidates))
+		return (r.L + r.R) / 2, (r.T + r.B) / 2, a.preview.snapshot.State.Candidates[0].Text
+	}
+	x, y, expected := pending()
+	a.down(41, x, y)
+	a.up(41, x, y)
+	a.up(41, x, y)
+	if _, edits, _ := first.counts(); edits != 1 || first.texts[0] != expected || len(a.preview.editor.text) != 0 {
+		t.Fatal("A did not receive exactly one verified candidate")
+	}
+	x, y, _ = pending()
+	a.down(42, x, y)
+	next = second
+	*target = hostTarget{Window: 21, Focus: 22, Process: 23, Thread: 24}
+	a.up(42, x, y)
+	if _, edits, _ := first.counts(); edits != 1 {
+		t.Fatal("old contact wrote to A after focus moved")
+	}
+	if _, edits, _ := second.counts(); edits != 0 {
+		t.Fatal("old contact wrote to B")
+	}
+	settleAutoUI(t, a, now.Add(2*time.Second), func() bool { return a.tsf == second })
+	a.up(42, x, y)
+	x, y, expected = pending()
+	a.down(43, x, y)
+	a.up(43, x, y)
+	if _, edits, _ := second.counts(); edits != 1 || second.texts[0] != expected {
+		t.Fatal("a fresh B contact did not deliver exactly once")
 	}
 }

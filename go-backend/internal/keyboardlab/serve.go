@@ -14,7 +14,10 @@ import (
 )
 
 // Serve runs the original loopback-only web adapter over the shared runtime.
-func Serve(root, dataDir string, port int) error {
+func Serve(root, dataDir string, port int) error { return ServeView(root, dataDir, port, false) }
+
+// ServeView can opt in to the separate CN phase 1 browser surface.
+func ServeView(root, dataDir string, port int, phase1 bool) error {
 	if port < 0 || port > 65535 {
 		return errors.New("port must be between 0 and 65535")
 	}
@@ -32,6 +35,12 @@ func Serve(root, dataDir string, port int) error {
 	defer listener.Close()
 	app := &lab{staticRoot: staticRoot, layoutID: runtime.LayoutID, origin: "http://" + listener.Addr().String(), token: randomID(), service: runtime.Sessions, builds: runtime.Builds}
 	app.repositoryRoot = root
+	if phase1 {
+		app.phase1, err = loadCNPhase1(root, runtime.LayoutID)
+		if err != nil {
+			return err
+		}
+	}
 	server := &http.Server{Handler: app, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()

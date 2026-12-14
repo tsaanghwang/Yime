@@ -109,7 +109,14 @@ func preparePortable(o *options, root, expected string) error {
 		}
 		o.DataDir = data
 	}
-	if o.Profile == "" && !o.GeometryExplicit && o.Zones == "both" && !o.Gutters {
+	if o.NativeCN && (o.OwnTSFDemo || o.InstalledTSF || installedNativeCNPackage == "1") {
+		for _, f := range nativeCNDemoAssets {
+			if len(r.Files[f]) != 64 {
+				return fmt.Errorf("native CN matrix asset not bound: %s", f)
+			}
+		}
+	}
+	if !o.NativeCN && o.Profile == "" && !o.GeometryExplicit && o.Zones == "both" && !o.Gutters {
 		o.Profile = "prototypes/touch-terminal/desktop/profiles/main-only.json"
 	}
 	if o.Profile != "" {

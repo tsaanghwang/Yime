@@ -82,10 +82,55 @@ std::wstring productDll(const wchar_t* path, bool requireSibling) {
     if (requireSibling && _wcsicmp(normalized.c_str(), expected.c_str())) throw ProductError{E_INVALIDARG};
     return normalized.native();
 }
+#ifdef YIME_CN55_VM_REGISTRATION
+// A harness guard, not an authorization mechanism, on top of the existing
+// installation proof, exact ownership, native architecture and admin checks.
+bool cn55VMRootAllows(const wchar_t* dll) noexcept {
+    try {
+        auto env = [](const wchar_t* key) -> std::wstring {
+            wchar_t value[4096]{};
+            const DWORD n = GetEnvironmentVariableW(key, value, static_cast<DWORD>(std::size(value)));
+            return n && n < std::size(value) ? std::wstring(value, n) : L"";
+        };
+        if (!dll || env(L"GITHUB_ACTIONS") != L"true" || env(L"RUNNER_ENVIRONMENT") != L"github-hosted" ||
+            env(L"GITHUB_REPOSITORY") != L"tsaanghwang/Yime" ||
+            env(L"GITHUB_REF") != L"refs/heads/validation/cn55-registration-20261214") return false;
+        const std::filesystem::path temp(env(L"RUNNER_TEMP")), actual(dll);
+        if (!temp.is_absolute() || !actual.is_absolute()) return false;
+        const auto expected = temp / L"YimeCore 18u CN55 Acceptance" / L"x64" / L"YimeTextService18u.dll";
+        return _wcsicmp(actual.lexically_normal().c_str(), expected.lexically_normal().c_str()) == 0;
+    } catch (...) { return false; }
+}
+#endif
+#if defined(YIME_CN55_MYCOMPUTER_REGISTRATION) || defined(YIME_CN55_ASUS_REGISTRATION)
+bool cn55ProtectedRootAllows(const wchar_t* dll) noexcept {
+    // Independent native acceptance build, not an installer. All mutation also
+    // needs elevation, installed manifest/file proof and exact ownership.
+#ifdef YIME_CN55_ASUS_REGISTRATION
+    static constexpr wchar_t expected[] =
+        LR"(C:\Program Files\YimeCore 18u CN55 Acceptance\arm64\YimeTextService18u.dll)";
+    static constexpr wchar_t registrar[] =
+        LR"(C:\Program Files\YimeCore 18u CN55 Acceptance\arm64\Yime18uProductRegistration.exe)";
+    static constexpr wchar_t machineName[] = L"HuashuoNotebook";
+#else
+    static constexpr wchar_t expected[] =
+        LR"(C:\Program Files\YimeCore 18u CN55 Acceptance\x64\YimeTextService18u.dll)";
+    static constexpr wchar_t registrar[] =
+        LR"(C:\Program Files\YimeCore 18u CN55 Acceptance\x64\Yime18uProductRegistration.exe)";
+    static constexpr wchar_t machineName[] = L"MyComputer";
+#endif
+    wchar_t machine[MAX_COMPUTERNAME_LENGTH + 1]{};
+    DWORD size = static_cast<DWORD>(std::size(machine));
+    wchar_t own[32768]{};
+    const DWORD length = GetModuleFileNameW(nullptr, own, static_cast<DWORD>(std::size(own)));
+    return dll && GetComputerNameW(machine, &size) && _wcsicmp(machine, machineName) == 0 &&
+        length && length < std::size(own) && _wcsicmp(own, registrar) == 0 && _wcsicmp(dll, expected) == 0;
+}
+#endif
 void productNativeGate() {
     GUID clsid{}, profile{};
-    productRequire(CLSIDFromString(L"{6DFACE1F-562E-4773-A9D6-D5753A314711}",&clsid));
-    productRequire(CLSIDFromString(L"{1BD904AC-3194-4419-B70A-5574100F18B3}",&profile));
+    productRequire(CLSIDFromString(YIME_WIDE_LITERAL(YIME_TOUCH_CLSID_TEXT),&clsid));
+    productRequire(CLSIDFromString(YIME_WIDE_LITERAL(YIME_TOUCH_PROFILE_TEXT),&profile));
     if(!IsEqualGUID(clsid,CLSID_YimeTextServiceExperiment) || !IsEqualGUID(profile,GUID_YimeTextServiceExperimentProfile) || kLanguageId!=0x0804)
         throw ProductError{E_UNEXPECTED};
     if (!Installed18uNativeProcess(GetCurrentProcess()))
@@ -423,6 +468,24 @@ void productRemove(const std::wstring& dll, bool tipOnly) {
 int wmain(int argc,wchar_t** argv) {
     const auto operation=yime18ureg::Parse(argc,argc>1?argv[1]:nullptr);
     if (operation==yime18ureg::Operation::Invalid) return 2;
+#ifdef YIME_CN55_ACCEPTANCE
+    if (operation!=yime18ureg::Operation::Status && operation!=yime18ureg::Operation::VerifyAbsent) {
+#if defined(YIME_CN55_MYCOMPUTER_REGISTRATION) || defined(YIME_CN55_ASUS_REGISTRATION)
+        if (!cn55ProtectedRootAllows(argv[2])) {
+            std::wcerr << L"CN55 registration requires the scoped machine and the protected acceptance directory\n";
+            return 2;
+        }
+#elif defined(YIME_CN55_VM_REGISTRATION)
+        if (!cn55VMRootAllows(argv[2])) {
+            std::wcerr << L"CN55 registration is restricted to its hosted validation sandbox\n";
+            return 2;
+        }
+#else
+        std::wcerr << L"CN55 acceptance preflight is read-only\n";
+        return 2;
+#endif
+    }
+#endif
     HRESULT result=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     if (FAILED(result)) { productWriteResult(L"initialize",result); return 2; }
     int code=0;
