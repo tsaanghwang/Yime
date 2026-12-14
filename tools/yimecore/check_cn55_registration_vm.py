@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import winreg
 
 from assemble_installed_18u import DATA, RESOURCES, amd64, digest, load_json, regular
@@ -151,6 +152,29 @@ def foreign_and_default(production_clsid):
     return (result, out.strip(), first)
 
 
+def check_formal_host(root):
+    """One installed-runtime invocation targeting only its own test document."""
+    controller = regular(root / 'bin/Yime18uInstalledRuntime.exe')
+    anchor = digest(regular(root / 'installed-18u-product.json'))['sha256']
+    with tempfile.TemporaryDirectory(prefix='cn55-formal-', dir=root.parent) as scratch:
+        evidence = Path(scratch) / 'evidence'
+        r = subprocess.run([str(controller), '--installed-18u-check', '--install-root', str(root),
+                            '--manifest-sha256', anchor, '--evidence-dir', str(evidence),
+                            '--confirm', 'once-installed-18u-host'],
+                           cwd=controller.parent, capture_output=True, timeout=190)
+        report = json.loads(r.stdout.decode('utf-8'))
+        print('Installed runtime: ' + json.dumps(report, ensure_ascii=True), flush=True)
+        if r.returncode:
+            diagnostic = evidence / 'host-stderr.jsonl'
+            if diagnostic.is_file() and diagnostic.stat().st_size <= 65536:
+                print(diagnostic.read_text(encoding='utf-8', errors='replace'), flush=True)
+        require(r.returncode == 0 and report['status'] == 'evidence-consistent'
+                and report['readbackEvidenceConsistent'] is True and report['hostExitSucceeded'] is True
+                and report['brokerExitSucceeded'] is True and report['registrationMutationRequested'] is False,
+                'registered formal own-document commit not verified')
+        print('PASS cn55-registered-own-document-commit', flush=True)
+
+
 def cycle(root, probe):
     tool = root/'x64/Yime18uProductRegistration.exe'
     dll = root/'x64/YimeTextService18u.dll'
@@ -187,6 +211,7 @@ def cycle(root, probe):
         print(f'CN55 activation probe exit={result.returncode}', flush=True)
         require(result.returncode == 0 and 'PASS cn55-process-activation' in evidence,
                 'registered profile activation not verified')
+        check_formal_host(root)
     finally:
         # If registration partially failed, only the existing proved-ownership
         # remover may act. Never scan for or delete any foreign registry key.
@@ -217,4 +242,4 @@ if __name__ == '__main__':
     root=hosted_install_root(load_json(ROOT/'tools/yimecore'/PRODUCT_DESCRIPTOR))
     stage(root,a.native,a.go,a.frontend,a.data,a.source)
     cycle(root, a.native / 'YimeCN55ActivationProbe.exe')
-    print('PASS cn55-vm-registration-activation-rollback; no input injection, no app acceptance')
+    print('PASS cn55-vm-registration-activation-own-document-rollback; no input injection, no external app acceptance')

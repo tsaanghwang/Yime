@@ -4,18 +4,13 @@
 #include <msctf.h>
 #include <wrl/client.h>
 #include <iostream>
-#include <string>
+#include "CN55HostedScope.h"
 #include "YimeTextServiceIds.h"
 
 using Microsoft::WRL::ComPtr;
 namespace {
 constexpr LANGID zhCN = 0x0804;
 
-bool hasEnv(const wchar_t* key, const wchar_t* expected) {
-    wchar_t buffer[128]{};
-    DWORD length = GetEnvironmentVariableW(key, buffer, 128);
-    return length && length < 128 && std::wstring(buffer, length) == expected;
-}
 bool exact(const TF_INPUTPROCESSORPROFILE& p) {
     return p.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR && p.langid == zhCN &&
            IsEqualGUID(p.clsid, CLSID_YimeTextServiceExperiment) &&
@@ -103,9 +98,7 @@ int run() {
 }
 }
 int main() {
-    if (!hasEnv(L"GITHUB_ACTIONS", L"true") || !hasEnv(L"RUNNER_ENVIRONMENT", L"github-hosted") ||
-        !hasEnv(L"GITHUB_REPOSITORY", L"tsaanghwang/Yime") ||
-        !hasEnv(L"GITHUB_REF", L"refs/heads/validation/cn55-registration-20261214")) return 1;
+    if (!cn55vm::hosted()) return 1;
     if (FAILED(logResult("com_initialize", CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))) return 2;
     const int result = run();
     CoUninitialize();
