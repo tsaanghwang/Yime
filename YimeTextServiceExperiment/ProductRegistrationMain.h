@@ -102,19 +102,28 @@ bool cn55VMRootAllows(const wchar_t* dll) noexcept {
     } catch (...) { return false; }
 }
 #endif
-#ifdef YIME_CN55_MYCOMPUTER_REGISTRATION
-bool cn55MyComputerRootAllows(const wchar_t* dll) noexcept {
-    // Independent x64 acceptance build, not an installer. All mutation also
+#if defined(YIME_CN55_MYCOMPUTER_REGISTRATION) || defined(YIME_CN55_ASUS_REGISTRATION)
+bool cn55ProtectedRootAllows(const wchar_t* dll) noexcept {
+    // Independent native acceptance build, not an installer. All mutation also
     // needs elevation, installed manifest/file proof and exact ownership.
-    constexpr wchar_t expected[] =
+#ifdef YIME_CN55_ASUS_REGISTRATION
+    static constexpr wchar_t expected[] =
+        LR"(C:\Program Files\YimeCore 18u CN55 Acceptance\arm64\YimeTextService18u.dll)";
+    static constexpr wchar_t registrar[] =
+        LR"(C:\Program Files\YimeCore 18u CN55 Acceptance\arm64\Yime18uProductRegistration.exe)";
+    static constexpr wchar_t machineName[] = L"HuashuoNotebook";
+#else
+    static constexpr wchar_t expected[] =
         LR"(C:\Program Files\YimeCore 18u CN55 Acceptance\x64\YimeTextService18u.dll)";
+    static constexpr wchar_t registrar[] =
+        LR"(C:\Program Files\YimeCore 18u CN55 Acceptance\x64\Yime18uProductRegistration.exe)";
+    static constexpr wchar_t machineName[] = L"MyComputer";
+#endif
     wchar_t machine[MAX_COMPUTERNAME_LENGTH + 1]{};
     DWORD size = static_cast<DWORD>(std::size(machine));
     wchar_t own[32768]{};
     const DWORD length = GetModuleFileNameW(nullptr, own, static_cast<DWORD>(std::size(own)));
-    constexpr wchar_t registrar[] =
-        LR"(C:\Program Files\YimeCore 18u CN55 Acceptance\x64\Yime18uProductRegistration.exe)";
-    return dll && GetComputerNameW(machine, &size) && _wcsicmp(machine, L"MyComputer") == 0 &&
+    return dll && GetComputerNameW(machine, &size) && _wcsicmp(machine, machineName) == 0 &&
         length && length < std::size(own) && _wcsicmp(own, registrar) == 0 && _wcsicmp(dll, expected) == 0;
 }
 #endif
@@ -461,9 +470,9 @@ int wmain(int argc,wchar_t** argv) {
     if (operation==yime18ureg::Operation::Invalid) return 2;
 #ifdef YIME_CN55_ACCEPTANCE
     if (operation!=yime18ureg::Operation::Status && operation!=yime18ureg::Operation::VerifyAbsent) {
-#if defined(YIME_CN55_MYCOMPUTER_REGISTRATION)
-        if (!cn55MyComputerRootAllows(argv[2])) {
-            std::wcerr << L"CN55 registration requires MyComputer and the protected acceptance directory\n";
+#if defined(YIME_CN55_MYCOMPUTER_REGISTRATION) || defined(YIME_CN55_ASUS_REGISTRATION)
+        if (!cn55ProtectedRootAllows(argv[2])) {
+            std::wcerr << L"CN55 registration requires the scoped machine and the protected acceptance directory\n";
             return 2;
         }
 #elif defined(YIME_CN55_VM_REGISTRATION)
