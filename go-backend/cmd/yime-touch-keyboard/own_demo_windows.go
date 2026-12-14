@@ -8,6 +8,7 @@ import (
 	bridge "github.com/tsaanghwang/Yime/go-backend/internal/touchhostbridge"
 	tk "github.com/tsaanghwang/Yime/go-backend/internal/touchkeyboard"
 	"math"
+	"time"
 )
 
 const ownDemoTimer = 0x5944
@@ -90,9 +91,15 @@ func (a *ui) rebindOwnDemo() error {
 			return e
 		}
 	}
+	if a.o.OwnTSFDemoSmoke && a.nativeCN != nil {
+		fmt.Printf("TRACE native-cn-tsf child-rebind dispatched prior-epoch=%d active=%t\n", c.epoch, c.last.Active)
+	}
 	U("AllowSetForegroundWindow").Call(uintptr(c.cmd.Process.Pid)) // Only our verified child.
 	if _, e := c.call("rebind", nil); e != nil {
 		return e
+	}
+	if a.o.OwnTSFDemoSmoke && a.nativeCN != nil {
+		fmt.Printf("TRACE native-cn-tsf child-rebind replied epoch=%d active=%t\n", c.epoch, c.last.Active)
 	}
 	p, e := newBridgePreview(a.demo.root, a.demo.data, bridge.Focus{Context: "own-demo-host", Epoch: c.epoch}, c.submit)
 	if e != nil {
@@ -181,14 +188,26 @@ func (a *ui) ownDemoSmoke() error {
 		}
 		return fmt.Errorf("canonical input missing on own UI")
 	}
-	bind := func() error {
+	windowState := func(stage string) bool {
+		iconic, _, _ := U("IsIconic").Call(a.h)
+		fmt.Printf("TRACE native-cn-tsf %s iconic=%t minimized=%t fault=%t\n", stage, iconic != 0, a.autoMinimized, a.preview.fault)
+		return iconic == 0 && !a.autoMinimized
+	}
+	bind := func(stage string) error {
 		if a.nativeCN != nil {
 			for _, k := range a.nativeCN.spec.Keys {
 				if k.Action.Value == "settings" {
+					if !windowState(stage) {
+						return fmt.Errorf("native CN %s: window not ready for rebind", stage)
+					}
 					r := a.nativeKeyBox(k)
-					tap((r.L+r.R)/2, (r.T+r.B)/2)
-					if a.preview.fault {
-						return fmt.Errorf("native CN own-host bind failed: %s", a.touchMessage)
+					packed := uintptr(uint32(uint16((r.L+r.R)/2)) | uint32(uint16((r.T+r.B)/2))<<16)
+					U("SendMessageW").Call(a.h, 0x0201, 0, packed)
+					g := a.nativeCN.contacts[0]
+					fmt.Printf("TRACE native-cn-tsf %s gear-down-captured=%t\n", stage, g != nil && g.key >= 0 && a.nativeCN.spec.Keys[g.key].Action.Value == "settings")
+					U("SendMessageW").Call(a.h, 0x0202, 0, packed)
+					if a.preview.fault || !a.demo.client.last.Active {
+						return fmt.Errorf("native CN %s own-host bind failed: %s", stage, a.touchMessage)
 					}
 					return nil
 				}
@@ -207,7 +226,7 @@ func (a *ui) ownDemoSmoke() error {
 		}
 		return fmt.Errorf("own UI rebind control missing")
 	}
-	if e = bind(); e != nil {
+	if e = bind("initial"); e != nil {
 		return e
 	}
 	expected := ""
@@ -229,7 +248,10 @@ func (a *ui) ownDemoSmoke() error {
 		tap(x, y)
 		U("SendMessageW").Call(a.h, 0x0202, 0, uintptr(uint32(uint16(x))|uint32(uint16(y))<<16))
 		if a.preview.fault || a.demo.client.last.ReadbackText != expected || !a.demo.client.last.ReadbackMatch {
-			return fmt.Errorf("actual own-host readback mismatch")
+			return fmt.Errorf("actual own-host readback mismatch at commit %d", n+1)
+		}
+		if a.nativeCN != nil {
+			fmt.Printf("CHECKPOINT native-cn-tsf commit=%d verified-readback=true callback=%t duplicate-up-no-extra-write=true\n", n+1, a.demo.client.last.CallbackSeen)
 		}
 		if n == 0 {
 			var pending uintptr
@@ -263,9 +285,19 @@ func (a *ui) ownDemoSmoke() error {
 			}
 			if a.nativeCN != nil {
 				U("ShowWindow").Call(a.h, 7) // minimize; the host is already invalid
+				if windowState("after-minimize") {
+					return fmt.Errorf("native CN self-test did not minimize")
+				}
 				U("SendMessageW").Call(a.h, 0x0112, 0xf120, 0)
+				// Do not clear state ourselves; let the real window messages settle.
+				if !windowState("restore-return") {
+					drain(250 * time.Millisecond)
+				}
+				if !windowState("post-restore") {
+					return fmt.Errorf("native CN window did not finish restoring; rebind not attempted")
+				}
 			}
-			if e = bind(); e != nil {
+			if e = bind("post-restore-bind"); e != nil {
 				return e
 			}
 			if a.nativeCN != nil {

@@ -770,6 +770,10 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 			a.ensureKeySound()
 		}
 	case 0x0005: // WM_SIZE: also cover taskbar/system-menu minimization.
+		if a.o.OwnTSFDemoSmoke && a.nativeCN != nil {
+			iconic, _, _ := U("IsIconic").Call(h)
+			fmt.Printf("TRACE native-cn-tsf WM_SIZE type=%d iconic=%t minimized-before=%t\n", w, iconic != 0, a.autoMinimized)
+		}
 		if w == 1 { // SIZE_MINIMIZED
 			a.suspendForMinimize()
 		} else {
