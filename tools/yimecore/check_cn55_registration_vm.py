@@ -238,8 +238,20 @@ if __name__ == '__main__':
     for name in ('native','go','frontend','data'):
         p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--source', required=True)
+    p.add_argument('--lifecycle-stage-only', action='store_true')
     a=p.parse_args()
     root=hosted_install_root(load_json(ROOT/'tools/yimecore'/PRODUCT_DESCRIPTOR))
+    if a.lifecycle_stage_only:
+        pack = root.parent / 'cn55-lifecycle-input'
+        assert_plain(pack)
+        pack.mkdir(exist_ok=False)
+        output = pack / root.name
+        stage(output,a.native,a.go,a.frontend,a.data,a.source)
+        json_write(pack/'payload-sha256.json', {
+            p.relative_to(output).as_posix(): digest(p) for p in sorted(output.rglob('*')) if p.is_file()
+        })
+        print('PASS: verified hosted lifecycle input staged; no registration', flush=True)
+        sys.exit(0)
     stage(root,a.native,a.go,a.frontend,a.data,a.source)
     cycle(root, a.native / 'YimeCN55ActivationProbe.exe')
     print('PASS cn55-vm-registration-activation-own-document-rollback; no input injection, no external app acceptance')

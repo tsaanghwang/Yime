@@ -53,3 +53,9 @@ jobs:
         run: |
           python -X utf8 tools/yimecore/check_cn55_registration_vm.py --native .generated/cn55-vm-native/Release --go .generated/cn55-vm-go --frontend .generated/cn55-vm-frontend --data .generated/cn55-vm-data --source $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Scoped installation or rollback failed' }
+      - name: Verify unified lifecycle and locked-DLL withdrawal
+        run: |
+          python -X utf8 tools/yimecore/check_cn55_registration_vm.py --lifecycle-stage-only --native .generated/cn55-vm-native/Release --go .generated/cn55-vm-go --frontend .generated/cn55-vm-frontend --data .generated/cn55-vm-data --source $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Lifecycle staging failed' }
+          pwsh -NoProfile -File tools/yimecore/test_cn55_lifecycle_vm.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Unified install or locked-DLL withdrawal failed' }

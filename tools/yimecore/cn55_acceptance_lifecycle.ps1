@@ -3,8 +3,9 @@
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact='High')]
 param(
     [ValidateSet('Plan','Install','Withdraw','Cleanup')][string]$Operation='Plan',
-    [ValidateSet('MyComputer','WIN-JTKUT7KBVN7','HuashuoNotebook')][string]$Device=$env:COMPUTERNAME,
-    [Parameter(Mandatory=$true)][string]$PackageDirectory
+    [ValidateSet('MyComputer','WIN-JTKUT7KBVN7','HuashuoNotebook','HostedWindows')][string]$Device=$env:COMPUTERNAME,
+    [Parameter(Mandatory=$true)][string]$PackageDirectory,
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$HostedInventorySha256
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -17,6 +18,17 @@ $release=@{
     'WIN-JTKUT7KBVN7'=@{ Arch='x64'; Os='X64'; Commit='147c0477452ce39e8835c2946e998e7c3e852537'; Inventory='2a808e0cb2a5616a52683bff7212e48c07983d3bf45956a8f88c44aa1468c717' }
     HuashuoNotebook=@{ Arch='arm64'; Os='Arm64'; Commit='b3e0f6d94dc5be4fccd4a739f8a0be74028a912a'; Inventory='5ee3bc039fbde7377debfb2626be339f69adb77da9f9b1ed6417243bac85af4e' }
 }[$Device]
+$hosted=$Device -ceq 'HostedWindows'
+if($hosted){
+    if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+       $env:GITHUB_REPOSITORY -cne 'tsaanghwang/Yime' -or $env:GITHUB_REF -cne 'refs/heads/validation/cn55-registration-20261214' -or
+       $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$' -or -not $HostedInventorySha256 -or
+       -not [IO.Path]::IsPathFullyQualified($env:RUNNER_TEMP)){throw 'Outside the scoped hosted CN55 validation job'}
+    $runnerTemp=(Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path
+    if($runnerTemp -ieq [IO.Path]::GetPathRoot($runnerTemp)){throw 'Runner temp is a drive root'}
+    $root=Join-Path $runnerTemp $identityName
+    $release=@{Arch='x64';Os='X64';Commit=$env:GITHUB_SHA;Inventory=$HostedInventorySha256.ToLowerInvariant()}
+}elseif($HostedInventorySha256){throw 'Hosted inventory not allowed for a device package'}
 $admins=@('S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
 
 function Assert-Plain([string]$Path) {
@@ -27,6 +39,9 @@ function Assert-Plain([string]$Path) {
 }
 function Assert-Protected([string]$Path) {
     Assert-Plain $Path
+    # Disposable harness uses its separately guarded runner-temp installation.
+    # Never change the production/device ACL check.
+    if($hosted){return}
     $acl=Get-Acl -LiteralPath $Path
     if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $admins){throw "Untrusted owner: $Path"}
     foreach($a in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
@@ -120,7 +135,7 @@ if($Operation -eq 'Plan'){
     return
 }
 
-if($env:COMPUTERNAME -ine $Device -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -cne $release.Os -or
+if((!$hosted -and $env:COMPUTERNAME -ine $Device) -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -cne $release.Os -or
    [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -cne $release.Os){
     throw 'Use the native shell on the designated machine'
 }
@@ -171,7 +186,17 @@ if($Operation -eq 'Withdraw'){
         $r=Registrar 'unregister-tip' -WithDll
         if($r -notmatch 'tip_removal_complete=true' -or $r -notmatch 'com_retained=true'){throw 'TIP phase not verified'}
     }
-    $null=Registrar 'unregister' -WithDll
+    try { $null=Registrar 'unregister' -WithDll }
+    catch {
+        # Allow a fresh process to see the TIP removal after transient TSF
+        # enumeration lag. Retry once, only with exact ownership and zero TIP.
+        Start-Sleep -Seconds 3
+        $state=Registrar 'status'
+        if($state -notmatch 'tip_registered=false' -or $state -notmatch 'profile_count=0' -or
+           $state -notmatch 'categories_registered_count=0' -or $state -notmatch 'com_registered=true' -or
+           (Registrar 'check-owned' -WithDll) -notmatch 'owned=true'){throw}
+        $null=Registrar 'unregister' -WithDll
+    }
 }
 Absent
 if((Get-Baseline) -cne $receipt.Baseline){throw 'Registration absent, but previous input method or default differs; files retained'}
