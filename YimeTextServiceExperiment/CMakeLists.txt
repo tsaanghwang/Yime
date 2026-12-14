@@ -364,6 +364,16 @@ if(YIME_TOUCH_REGISTRATION_PROBE)
     set_property(TARGET Yime18uRegistrationProbe PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
+if(YIME_CN55_VM_REGISTRATION)
+    add_executable(YimeCN55ActivationProbe tests/CN55ActivationProbe.cpp)
+    target_compile_features(YimeCN55ActivationProbe PRIVATE cxx_std_17)
+    target_compile_definitions(YimeCN55ActivationProbe PRIVATE YIME_TOUCH_PRODUCT=1 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_include_directories(YimeCN55ActivationProbe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_options(YimeCN55ActivationProbe PRIVATE /utf-8 /W4 /EHsc)
+    target_link_libraries(YimeCN55ActivationProbe PRIVATE ole32 user32)
+    set_property(TARGET YimeCN55ActivationProbe PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 # Read-only inventory is independent from all product/registration switches.
 option(YIME_INPUT_LANGUAGE_INVENTORY "Build bounded query-only loaded input language inventory" OFF)
 if(YIME_INPUT_LANGUAGE_INVENTORY)

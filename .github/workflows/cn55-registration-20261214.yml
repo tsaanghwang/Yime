@@ -34,7 +34,7 @@ jobs:
         run: |
           cmake -S YimeTextServiceExperiment -B .generated/cn55-vm-native -A x64 -DYIME_TOUCH_PRODUCT=ON -DYIME_TOUCH_FRONTEND=ON -DYIME_TOUCH_REGISTERED_FORMAL_HOST=ON -DYIME_18U_PRODUCT_REGISTRATION=ON -DYIME_CN55_ACCEPTANCE=ON -DYIME_CN55_VM_REGISTRATION=ON
           if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
-          cmake --build .generated/cn55-vm-native --config Release --target YimeTextService18u Yime18uProductRegistration YimeTouchRegisteredFormalHostTests
+          cmake --build .generated/cn55-vm-native --config Release --target YimeTextService18u Yime18uProductRegistration YimeTouchRegisteredFormalHostTests YimeCN55ActivationProbe
           if ($LASTEXITCODE -ne 0) { throw 'Native compile failed' }
           New-Item -ItemType Directory .generated/cn55-vm-go | Out-Null
           go -C go-backend build -tags yime_cn55_acceptance -o ../.generated/cn55-vm-go/YimeBroker18u.exe ./cmd/yimebroker-18u

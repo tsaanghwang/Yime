@@ -151,7 +151,7 @@ def foreign_and_default(production_clsid):
     return (result, out.strip(), first)
 
 
-def cycle(root):
+def cycle(root, probe):
     tool = root/'x64/Yime18uProductRegistration.exe'
     dll = root/'x64/YimeTextService18u.dll'
     old = load_json(ROOT/'tools/yimecore'/PRODUCTION_DESCRIPTOR)['identity']['clsid']
@@ -180,6 +180,13 @@ def cycle(root):
         print('Registered status: ' + ' '.join(x for x in status.splitlines() if x.startswith('profile_count=')), flush=True)
         require(foreign_and_default(old)==before, 'old identity or default changed during register')
         print('PASS: new registration is owned and old identity/default are unchanged', flush=True)
+        result = subprocess.run([str(regular(probe.resolve(strict=True)))], cwd=tool.parent,
+                                capture_output=True, timeout=25)
+        evidence = result.stdout.decode('ascii', 'replace')
+        print(evidence, flush=True)
+        print(f'CN55 activation probe exit={result.returncode}', flush=True)
+        require(result.returncode == 0 and 'PASS cn55-process-activation' in evidence,
+                'registered profile activation not verified')
     finally:
         # If registration partially failed, only the existing proved-ownership
         # remover may act. Never scan for or delete any foreign registry key.
@@ -209,5 +216,5 @@ if __name__ == '__main__':
     a=p.parse_args()
     root=hosted_install_root(load_json(ROOT/'tools/yimecore'/PRODUCT_DESCRIPTOR))
     stage(root,a.native,a.go,a.frontend,a.data,a.source)
-    cycle(root)
-    print('PASS cn55-vm-registration-rollback; no input injection, no app acceptance')
+    cycle(root, a.native / 'YimeCN55ActivationProbe.exe')
+    print('PASS cn55-vm-registration-activation-rollback; no input injection, no app acceptance')
