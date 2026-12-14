@@ -1,0 +1,127 @@
+{
+  "mode": "smoke",
+  "ec": "on",
+  "eol": "crlf",
+  "version": "1.150.0",
+  "element": "DIV",
+  "editContext": true,
+  "before": {
+    "text": "测试",
+    "version": 1,
+    "selections": [
+      [
+        2,
+        2
+      ]
+    ],
+    "changes": [],
+    "otherIntact": true
+  },
+  "requests": [
+    {
+      "sequence": 1,
+      "op": "bind",
+      "outcome": "bound"
+    }
+  ],
+  "bound": true,
+  "session": {
+    "Version": 1,
+    "Total": 5,
+    "Incident": null,
+    "Recent": [
+      {
+        "Index": 1,
+        "Micros": 0,
+        "Session": 0,
+        "Action": 0,
+        "Sequence": 0,
+        "Generation": 0,
+        "ReplyGeneration": 0,
+        "ActivationChanged": false,
+        "Operation": "ui",
+        "Stage": "revoke",
+        "Epoch": 0,
+        "FocusGeneration": 1,
+        "Blocked": false,
+        "Fault": false
+      },
+      {
+        "Index": 2,
+        "Micros": 110993,
+        "Session": 1,
+        "Action": 0,
+        "Sequence": 1,
+        "Generation": 0,
+        "ReplyGeneration": 0,
+        "ActivationChanged": false,
+        "Operation": "bind",
+        "Stage": "exchange",
+        "Epoch": 0,
+        "FocusGeneration": 0,
+        "Blocked": false,
+        "Fault": false
+      },
+      {
+        "Index": 3,
+        "Micros": 113745,
+        "Session": 1,
+        "Action": 0,
+        "Sequence": 1,
+        "Generation": 0,
+        "ReplyGeneration": 1,
+        "ActivationChanged": false,
+        "Operation": "bind",
+        "Stage": "bound",
+        "Epoch": 0,
+        "FocusGeneration": 0,
+        "Blocked": false,
+        "Fault": false
+      },
+      {
+        "Index": 4,
+        "Micros": 225828,
+        "Session": 1,
+        "Action": 0,
+        "Sequence": 0,
+        "Generation": 0,
+        "ReplyGeneration": 0,
+        "ActivationChanged": false,
+        "Operation": "ui",
+        "Stage": "adopt",
+        "Epoch": 2,
+        "FocusGeneration": 2,
+        "Blocked": false,
+        "Fault": true
+      },
+      {
+        "Index": 5,
+        "Micros": 227280,
+        "Session": 0,
+        "Action": 0,
+        "Sequence": 0,
+        "Generation": 0,
+        "ReplyGeneration": 0,
+        "ActivationChanged": false,
+        "Operation": "ui",
+        "Stage": "revoke",
+        "Epoch": 2,
+        "FocusGeneration": 3,
+        "Blocked": false,
+        "Fault": false
+      }
+    ]
+  },
+  "after": {
+    "text": "测试",
+    "version": 1,
+    "selections": [
+      [
+        2,
+        2
+      ]
+    ],
+    "changes": [],
+    "otherIntact": true
+  }
+}
