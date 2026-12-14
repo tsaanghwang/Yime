@@ -1,5 +1,6 @@
 #include "DedicatedTouchRoute.h"
 #include "TouchProductIdentity.h"
+#include "TouchDeploymentIdentity.h"
 #include "InputAbortDiagnostic.h"
 #include <cstring>
 #include <stdexcept>
@@ -78,7 +79,7 @@ HRESULT DedicatedTouchRoute::Failed(BSTR* output) noexcept{
 }
 void DedicatedTouchRoute::StartExchange(Phase phase,const char* operation,const json& extra,DWORD timeout){
     check(transport_ && sequence_<UINT64_MAX,diag::Reason::TransportUnavailable);
-    json request{{"version",2},{"sequence",++sequence_},{"operation",operation},{"product","YimeCore18uTouch"},{"focus",focus_}};
+    json request{{"version",2},{"sequence",++sequence_},{"operation",operation},{"product",YIME_TOUCH_BROKER_PRODUCT},{"focus",focus_}};
     if(phase!=Phase::Open){request["sessionId"]=session_;request["identity"]=identity_;}
     for(auto it=extra.begin();it!=extra.end();++it)request[it.key()]=it.value();
     const auto frame=request.dump();check(frame.size()<=16384,diag::Reason::RequestLimit);
@@ -102,7 +103,7 @@ HRESULT DedicatedTouchRoute::Connect(LPCWSTR pipe,DWORD pid,LPCWSTR image,BSTR* 
     if(phase_!=Phase::None || editOutstanding_ || polling_){Diagnose(diag::Stage::RouteConnect,diag::Reason::Busy,HRESULT_FROM_WIN32(ERROR_BUSY));return HRESULT_FROM_WIN32(ERROR_BUSY);}
     Disconnect();completed_=false;localOutcome_="not-attempted";
     try{
-        const std::wstring prefix=L"\\\\.\\pipe\\YimeBroker.18uTouch.v1.";
+        const std::wstring prefix=L"\\\\.\\pipe\\" YIME_TOUCH_BROKER_FAMILY_W;
         check(pipe && std::wstring(pipe).rfind(prefix,0)==0,diag::Reason::DedicatedLocalPipeRequired);
         const auto suffix=std::wstring(pipe).substr(prefix.size());
         check(!suffix.empty() && suffix.size()<=96 && suffix.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")==std::wstring::npos,diag::Reason::InvalidDedicatedPipeSuffix);

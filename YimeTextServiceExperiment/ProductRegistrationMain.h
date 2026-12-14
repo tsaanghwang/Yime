@@ -84,8 +84,8 @@ std::wstring productDll(const wchar_t* path, bool requireSibling) {
 }
 void productNativeGate() {
     GUID clsid{}, profile{};
-    productRequire(CLSIDFromString(L"{6DFACE1F-562E-4773-A9D6-D5753A314711}",&clsid));
-    productRequire(CLSIDFromString(L"{1BD904AC-3194-4419-B70A-5574100F18B3}",&profile));
+    productRequire(CLSIDFromString(YIME_WIDE_LITERAL(YIME_TOUCH_CLSID_TEXT),&clsid));
+    productRequire(CLSIDFromString(YIME_WIDE_LITERAL(YIME_TOUCH_PROFILE_TEXT),&profile));
     if(!IsEqualGUID(clsid,CLSID_YimeTextServiceExperiment) || !IsEqualGUID(profile,GUID_YimeTextServiceExperimentProfile) || kLanguageId!=0x0804)
         throw ProductError{E_UNEXPECTED};
     if (!Installed18uNativeProcess(GetCurrentProcess()))
@@ -423,6 +423,13 @@ void productRemove(const std::wstring& dll, bool tipOnly) {
 int wmain(int argc,wchar_t** argv) {
     const auto operation=yime18ureg::Parse(argc,argc>1?argv[1]:nullptr);
     if (operation==yime18ureg::Operation::Invalid) return 2;
+#ifdef YIME_CN55_ACCEPTANCE
+    // This preflight build can attest absence but cannot register or remove.
+    if (operation!=yime18ureg::Operation::Status && operation!=yime18ureg::Operation::VerifyAbsent) {
+        std::wcerr << L"CN55 acceptance preflight is read-only\n";
+        return 2;
+    }
+#endif
     HRESULT result=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     if (FAILED(result)) { productWriteResult(L"initialize",result); return 2; }
     int code=0;

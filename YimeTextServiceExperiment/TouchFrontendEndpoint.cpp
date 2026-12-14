@@ -1,4 +1,5 @@
 #include "TouchFrontendEndpoint.h"
+#include "TouchDeploymentIdentity.h"
 #include "TouchFrontendDiagnostic.h"
 #include "ModuleState.h"
 #include "Installed18uArchitecture.h"
@@ -493,7 +494,7 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         if (memoryOnly) { closePipe(); phase = Phase::Connecting; return; }
 #endif
         closePipe(); resetIO();
-        std::wstring name = L"\\\\.\\pipe\\Yime18u.Frontend.v2." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetCurrentThreadId());
+        std::wstring name = L"\\\\.\\pipe\\" YIME_TOUCH_FRONTEND_PREFIX_W + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetCurrentThreadId());
         pipe = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, MaxFrame, MaxFrame, 0, nullptr);
         require(pipe != INVALID_HANDLE_VALUE);

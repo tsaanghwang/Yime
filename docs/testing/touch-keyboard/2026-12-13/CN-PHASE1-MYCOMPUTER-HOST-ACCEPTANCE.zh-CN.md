@@ -21,3 +21,9 @@
 - 5.5u 前端已接入已验证安装、TSF 目标令牌、焦点代际、只读就绪检查和单次提交；未绑定时不回写预览区，不走 SendInput。测试中的 A/B 是受控传输夹具，不等于两个真实应用。
 - 构建入口：`tools/build_touch_keyboard_desktop.py --installed-tsf --native-cn-candidate --arch amd64`。仍由完整资源清单校验；生成物作用域是 `native-cn-registered-frontend-preflight-only`，没有宿主启动器、安装脚本或注册命令，标准安装装配器拒绝该作用域。旧版或旧布局入口没有改动。
 - 并存版还需配套验证独立 CLSID/Profile、安装与状态目录、Broker 及前端管道身份和回滚账本。当前 C++ 注册与对端、Go 安装清单、打包器使用写死的既有标识；不要将预检前端替换到已装 test.12，也不能仅改复制目录当作并存。
+
+## 并存身份编译预检
+
+- x64 测试身份 `音元拼音·5.5u宿主验收` 已独立定义。CMake 使用 `-DYIME_CN55_ACCEPTANCE=ON`，Go 使用 `-tags yime_cn55_acceptance`；同一验收描述文件绑定独立 CLSID、Profile、产品键与通信端点。普通构建仍用原值，不接受运行时切换身份。
+- 已编译并静态核对测试版 DLL、前端、Broker、运行器与只读注册检查器；正式版本相关回归通过。MyComputer 的检查器仅查询：测试 CLSID / Profile 均不存在，未修改注册表。包校验仍只在内存选词，不向外部宿主写入。
+- 此阶段默认拒绝注册和移除命令，描述文件为不可安装。独立安装目录、状态目录已预留；下一道门槛是在隔离 Windows 把新身份接入专用安装、所有权检查及撤回，并证明不动旧身份、默认输入法或用户词库。之后才申请 MyComputer 临时注册。

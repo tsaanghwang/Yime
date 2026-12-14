@@ -1,5 +1,7 @@
 package main
 
+import "github.com/tsaanghwang/Yime/go-backend/internal/installed18uidentity"
+
 import (
 	"encoding/json"
 	"fmt"
@@ -87,7 +89,7 @@ func installedFrontendAnchor(root string) (string, error) {
 		TSF64Architecture       string `json:"tsf64_architecture"`
 		Files                   []struct{ Path, SHA256 string }
 	}
-	if json.Unmarshal(raw, &m) != nil || m.Format != "yime-simple-package-18u-1" || m.Product != "yimecore-18u" || installed18uhost.PackageTarget == "" || m.Target != installed18uhost.PackageTarget || m.HostArchitecture != strings.TrimPrefix(installed18uhost.PackageTarget, "windows-") || m.TSF64Architecture != installed18uhost.NativeDirectory {
+	if json.Unmarshal(raw, &m) != nil || m.Format != "yime-simple-package-18u-1" || m.Product != installed18uidentity.Product || installed18uhost.PackageTarget == "" || m.Target != installed18uhost.PackageTarget || m.HostArchitecture != strings.TrimPrefix(installed18uhost.PackageTarget, "windows-") || m.TSF64Architecture != installed18uhost.NativeDirectory {
 		return "", fmt.Errorf("安装维护清单身份不符")
 	}
 	anchor := ""
