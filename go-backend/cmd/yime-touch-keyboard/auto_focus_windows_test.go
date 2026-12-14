@@ -60,16 +60,8 @@ func autoUIFixture(t *testing.T, dial func(hostTarget) (frontendSession, error))
 	a.follow = newFocusFollower(dial)
 	current := &hostTarget{Window: 11, Focus: 12, Process: 13, Thread: 14}
 	a.host.current = func() hostTarget { return *current }
-	a.host.send = func(_ hostTarget, o tk.Output) error {
-		text, key, extend, err := tsfEdit(o)
-		if err != nil {
-			return err
-		}
-		if a.tsf == nil {
-			return errors.New("missing test session")
-		}
-		return a.sendEdit(text, key, extend)
-	}
+	// Keep the production installed sender. Only the focus provider and
+	// the transport peer are test doubles.
 	t.Cleanup(a.stopAutoFocus)
 	return a, current
 }
@@ -85,6 +77,49 @@ func settleAutoUI(t *testing.T, a *ui, now time.Time, condition func() bool) {
 	}
 	t.Fatal("automatic focus fixture did not settle")
 }
+func TestAutoFocusContinuousTextAcrossContexts(t *testing.T) {
+	// A -> B -> A on one HWND, then a different application. No widget
+	// identity or specific sample text is supplied to the session factory.
+	sessions := make(chan frontendSession, 4)
+	a, target := autoUIFixture(t, func(hostTarget) (frontendSession, error) {
+		select {
+		case s := <-sessions:
+			return s, nil
+		default:
+			return nil, errors.New("unexpected discovery")
+		}
+	})
+	now := time.Now()
+	var previous deliveryTicket
+	for visit := 0; visit < 4; visit++ {
+		s := &autoUITestSession{}
+		sessions <- s
+		if visit == 3 {
+			*target = hostTarget{41, 42, 43, 44}
+		}
+		if visit != 0 {
+			a.autoFocusChanged()
+		}
+		now = now.Add(2 * time.Second)
+		settleAutoUI(t, a, now, func() bool { return a.tsf == s })
+		if a.host.valid(previous) {
+			t.Fatal("old session retained authority")
+		}
+		ticket := a.host.ticket()
+		actions := []tk.Output{{Text: "新"}, {Text: "字"}, {Text: "字"}, {Key: "Backspace"}, {Text: " B，😀"}}
+		for i, action := range actions {
+			id := fmt.Sprintf("visit-%d-action-%d", visit, i)
+			if err := a.host.deliver(ticket, id, action); err != nil {
+				t.Fatalf("%s: %v", id, err)
+			}
+			if s.edits != i+1 || s.texts[i] != action.Text || s.keys[i] != action.Key {
+				t.Fatalf("%s: changed payload, lost action or duplicate", id)
+			}
+		}
+		previous = ticket
+	}
+}
+
 func TestAutoFocusDiscoversWithoutButtonAndStatusKeepsComposition(t *testing.T) {
 	s := &autoUITestSession{}
 	a, _ := autoUIFixture(t, func(hostTarget) (frontendSession, error) { return s, nil })

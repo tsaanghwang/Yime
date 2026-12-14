@@ -1,5 +1,11 @@
 # Agent Constraints
 
+## General Windows touch input (YimeCore, CN55 architecture decision)
+
+- Follow [the touch input architecture constraints](docs/project/TOUCH_INPUT_ARCHITECTURE.zh-CN.md). Installed touch input must follow the active Windows TSF document and context automatically across applications and within the same HWND. Never require per-app or per-control routing, editor extensions, accessibility scripts, fixed documents or sample-text allowlists for ordinary input. Keep the VS Code bridge isolated as a diagnostic fixture. Its earlier proposed production integration is superseded.
+- Keep one verified TSF route and a shared non-composing confirmed-text operation for physical and touch input. Preserve composition ownership, focus revocation, asynchronous completion and at-most-once delivery. Never synthesize keys, paste, replay or switch routes to conceal a failed or uncertain edit.
+- Protect continuous arbitrary supported text, deliberate repeats, selection replacement, deletion, immediate further input and A/B/A focus recovery. Check actual controlled host text and caret independently from TSF receipts. Separate finger latency, pen drag, post-delete stalls and missing confirmation. Offline fixtures do not establish live-host acceptance.
+
 ## Interactive human acceptance convention (user decision, 2026-11-07)
 
 - Follow [the shared interactive acceptance convention](docs/testing/INTERACTIVE_ACCEPTANCE_CONVENTION.zh-CN.md) on every test machine. Default to one coherent scenario per prompt and clickable, fully worded result choices: observed expected result / stopped on an anomaly / not completed or uncertain. Do not require repeated Chinese free-text replies, auto-submit answers, or count a preselected answer as evidence.

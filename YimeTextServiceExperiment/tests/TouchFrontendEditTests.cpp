@@ -92,7 +92,7 @@ public:
     STDMETHODIMP ShiftStartToRange(TfEditCookie,ITfRange* other,TfAnchor a) override {
         if(!m.ignoreRangeExtension){first=edge(other,a);last=std::max(first,last);}return S_OK;
     }
-    STDMETHODIMP ShiftEndToRange(TfEditCookie,ITfRange* other,TfAnchor a) override {last=edge(other,a);first=std::min(first,last);return S_OK;}
+    STDMETHODIMP ShiftEndToRange(TfEditCookie,ITfRange* other,TfAnchor a) override {if(!m.ignoreRangeExtension){last=edge(other,a);first=std::min(first,last);}return S_OK;}
     STDMETHODIMP CompareStart(TfEditCookie,ITfRange* other,TfAnchor a,LONG* order) override {*order=first-edge(other,a);return S_OK;}
     STDMETHODIMP IsEmpty(TfEditCookie,BOOL* out) override {*out=first==last;return S_OK;}
     STDMETHODIMP GetFormattedText(TfEditCookie,IDataObject**) override{return E_NOTIMPL;}
@@ -108,9 +108,32 @@ public:
     STDMETHODIMP SetGravity(TfEditCookie,TfGravity,TfGravity) override{return E_NOTIMPL;}
     STDMETHODIMP GetContext(ITfContext**) override{return E_NOTIMPL;}
 };
-class Context final : public FakeCom<ITfContext> {
+class Context final : public FakeCom<ITfContext>, public ITfInsertAtSelection {
 public:
     Memory m; ComPtr<ITfEditSession> pending;
+    bool supportsInsert=true, omitRange=false;
+    unsigned inserts=0;
+    std::function<void()> afterInsertQuery;
+    STDMETHODIMP QueryInterface(REFIID iid,void** out) override {
+        if (!out) return E_POINTER;
+        if (iid!=__uuidof(ITfInsertAtSelection)) return FakeCom::QueryInterface(iid,out);
+        *out=nullptr;
+        if (!supportsInsert) return E_NOINTERFACE;
+        *out=static_cast<ITfInsertAtSelection*>(this);AddRef();
+        if (afterInsertQuery) afterInsertQuery();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return FakeCom::AddRef(); }
+    STDMETHODIMP_(ULONG) Release() override { return FakeCom::Release(); }
+    STDMETHODIMP InsertTextAtSelection(TfEditCookie cookie,DWORD flags,const WCHAR* value,LONG length,ITfRange** out) override {
+        check(cookie==73 && flags==0 && length>0 && out,"one-shot insertion requests its resulting range");
+        *out=nullptr;++inserts;
+        ComPtr<ITfRange> range;range.Attach(new Range(m,m.first,m.last));
+        HRESULT hr=range->SetText(cookie,0,value,length);
+        if (hr==S_OK && !omitRange) *out=range.Detach();
+        return hr;
+    }
+    STDMETHODIMP InsertEmbeddedAtSelection(TfEditCookie,DWORD,IDataObject*,ITfRange**) override {return E_NOTIMPL;}
     DWORD status = 0; HRESULT statusResult = S_OK;
     HRESULT selectionResult=S_OK,setSelectionResult=S_OK,requestResult=S_OK,sessionResult=TF_S_ASYNC;
     ULONG selectionCount=1;bool nullSelection=false,synchronousEdit=false,writesSessionResult=true;
@@ -298,12 +321,18 @@ void limitedRangeCharacterization() {
     for(const bool back:{true,false}) {
         Fixture zero;zero.m.text=L"AB";zero.m.first=zero.m.last=back?2:0;
         zero.m.maxStartShift=zero.m.maxEndShift=0;
-        zero.apply({},back?"Backspace":"Delete");
+        zero.queue({},back?"Backspace":"Delete");
+        check(zero.context.drain()==E_UNEXPECTED,"blocked movement away from boundary is not success");
         const auto& shifts=back?zero.m.startShifts:zero.m.endShifts;
         check(shifts.size()==2 && shifts[0].requested==(back?-2:2) && shifts[0].moved==0 &&
             shifts[1].requested==(back?-1:1) && shifts[1].moved==0,"zero movement is visible at both range steps");
-        check(zero.m.text==L"AB" && zero.m.writeCalls==1 && zero.m.writes==1 && zero.m.selections==1,
-            "current zero-movement path acknowledges an empty write, not actual deletion");
+        check(zero.m.text==L"AB" && zero.m.writeCalls==0 && zero.m.writes==0 && zero.m.selections==0,
+            "blocked movement cannot write or change selection");
+
+        Fixture lost;lost.m.text=L"AB";lost.m.first=lost.m.last=1;lost.m.ignoreRangeExtension=true;
+        lost.queue({},back?"Backspace":"Delete");
+        check(lost.context.drain()==E_UNEXPECTED && lost.m.text==L"AB" && lost.m.writeCalls==0 &&
+            lost.m.selections==0,"lost final range fails before either direction can write");
 
         Fixture shortMove;shortMove.m.text=L"ABC";shortMove.m.first=shortMove.m.last=back?3:0;
         shortMove.m.maxStartShift=shortMove.m.maxEndShift=1;
@@ -361,7 +390,7 @@ void diagnosticsAreOptionalAndContentFree() {
             if(it.value().is_string())check(it.key()=="schema" || it.key()=="stage" || it.key()=="action",
                 "diagnostic strings are fixed schema/stage/action names only");
     }
-    for(const auto stage:{"GetSelection","SetText","Collapse","SetSelection","Complete"}) {
+    for(const auto stage:{"QueryInsertInterface","InsertTextAtSelection","Collapse","SetSelection","Complete"}) {
         const auto& row=diagnosticAt(stage);
         check(row.at("hrKnown")==true && row.at("hr")==0,"S_OK must be an observed result, not a missing HRESULT");
     }
@@ -376,7 +405,11 @@ void diagnosticsDescribeLimitedRanges() {
     for(const LONG limit:{0L,1L}) {
         resetDiagnostics();Fixture f;f.m.text=L"ABC";f.m.first=f.m.last=3;f.m.maxStartShift=limit;
         f.lease->diagnostic.enabled=true;f.lease->diagnostic.sink=captureDiagnostic;
-        f.apply({},"Backspace");
+        f.queue({},"Backspace");
+        check(f.context.drain()==(limit ? S_OK : E_UNEXPECTED) && f.m.writeCalls==(limit ? 1U : 0U),
+            "diagnostics retain blocked movement failure and successful short movement");
+        if (!limit) check(diagnosticAt("CompareBoundary").at("actual")!=0,
+            "blocked movement away from the boundary is observable");
         const auto& probe=diagnosticAt("ProbeShift");
         const auto& final=diagnosticAt("StepShift");
         check(probe.at("requested")==-2 && probe.at("actual")==-limit && probe.at("hrKnown")==true &&
@@ -485,8 +518,13 @@ void newBindingDoesNotReviveOldCallback() {
 }
 void selectionReadReentrancy() {
     Fixture f;f.m.text=L"keep";f.context.afterSelection=[&]{f.lease->active=false;};
-    f.queue(L"wrong");check(f.context.drain()==E_ABORT && f.m.text==L"keep" && f.m.writes==0,
+    f.m.first=f.m.last=4;f.queue({},"Backspace");
+    check(f.context.drain()==E_ABORT && f.m.text==L"keep" && f.m.writes==0,
         "reentrant selection read cannot write after revocation");
+    Fixture insert;insert.context.afterInsertQuery=[&]{insert.lease->active=false;};
+    insert.queue(L"wrong");
+    check(insert.context.drain()==E_ABORT && insert.context.inserts==0 && insert.m.writeCalls==0,
+        "insertion interface query cannot outlive its lease");
     Fixture status;status.m.text=L"keep";status.context.afterStatus=[&]{status.lease->active=false;};
     status.queue(L"wrong");check(status.context.drain()==E_ABORT && !status.lease->attempted && status.m.writes==0,
         "reentrant status revocation cannot pass validation");
@@ -524,6 +562,49 @@ struct DispatcherFixture {
     void edit(){send("edit",{{"text","new"},{"key",""},{"extend",false}});}
     void backspace(){send("edit",{{"text",""},{"key","Backspace"},{"extend",false}});}
 };
+void continuousConfirmedText() {
+    for (const bool sync : {false,true}) {
+        DispatcherFixture f;f.context.synchronousEdit=sync;
+        f.m.text=L"甲旧乙";f.m.first=1;f.m.last=2;f.bind();
+        const auto generation=f.boundGeneration;
+        auto verify=[&](const wchar_t* expected,LONG caret,unsigned writes) {
+            if (!sync) {
+                check(!f.endpoint->memoryResponse.is_object() && f.context.pending &&
+                    f.m.writes==writes-1,"no premature receipt or mutation");
+                check(f.context.drain()==S_OK,"commit callback");
+            }
+            f.endpoint->tick();f.expect("applied",true,writes+1);
+            f.endpoint->tick();
+            check(f.m.text==expected && f.m.first==caret && f.m.last==caret &&
+                f.m.writes==writes && f.m.selections==writes && f.endpoint->identity.generation==generation,
+                "exact text, selection and mutation count across consecutive inputs");
+        };
+        auto commit=[&](const char* value) {
+            f.send("edit",{{"text",value},{"key",""},{"extend",false}});
+        };
+        commit(u8"新");verify(L"甲新乙",2,1);
+        commit(u8"字");verify(L"甲新字乙",3,2);
+        commit(u8"字");verify(L"甲新字字乙",4,3);
+        commit(u8" A，😀");verify(L"甲新字字 A，😀乙",9,4);
+        f.backspace();verify(L"甲新字字 A，乙",7,5);
+        commit(u8"好");verify(L"甲新字字 A，好乙",8,6);
+        check(f.context.inserts==5 && f.context.selectionCalls==1,
+            "all text uses live insertion, only deletion needs the old selection");
+    }
+    for (unsigned mode=0;mode<5;++mode) {
+        DispatcherFixture f;f.context.synchronousEdit=true;f.bind();
+        if (mode==0) f.context.supportsInsert=false;
+        if (mode==1) f.m.write=E_ACCESSDENIED;
+        if (mode==2) f.context.omitRange=true;
+        if (mode==3) { f.m.failCollapseCall=1;f.m.collapse=TF_E_NOLOCK; }
+        if (mode==4) f.context.setSelectionResult=TF_E_DISCONNECTED;
+        f.edit();f.endpoint->tick();f.expect("unknown",false,2);
+        f.endpoint->tick();
+        check(f.endpoint->closeAfterWrite && f.context.inserts==(mode?1U:0U) &&
+            f.m.writeCalls==f.context.inserts && f.m.text==(mode>=2?L"new":L"") &&
+            f.m.selections==0,"no fallback or replay on missing interface or uncertain commit");
+    }
+}
 void dispatcherRequestCompletionPaths() {
     for(unsigned mode=0;mode<3;++mode) {
         DispatcherFixture f;f.m.text=L"keep";f.bind();
@@ -742,8 +823,8 @@ void dispatcherDeleteFailuresStayUnknown() {
 }
 void dispatcherDeleteReadbackAndRecovery() {
     // These are synthetic host behaviors, not a reproduction of Electron.
-    // In each case the TSF methods accept the request; only host readback can
-    // distinguish a lost range from an accepted but unapplied deletion.
+    // Reject a lost range before writing. Only independent host readback
+    // can detect an accepted but unapplied nonempty deletion.
     enum class Host { Apply, EmptyRange, DiscardDelete };
     for(const auto behavior:{Host::Apply,Host::EmptyRange,Host::DiscardDelete}) {
         for(const bool selected:{false,true}) {
@@ -755,16 +836,24 @@ void dispatcherDeleteReadbackAndRecovery() {
             f.m.discardDeletion=behavior==Host::DiscardDelete;
             f.bind();
             const auto generation=f.boundGeneration;
-            f.backspace();f.endpoint->tick();f.expect("applied",true,2);
-            const bool collapsed=!selected && behavior==Host::EmptyRange;
-            const bool applied=behavior!=Host::DiscardDelete && !collapsed;
+            f.backspace();f.endpoint->tick();
+            if (!selected && behavior==Host::EmptyRange) {
+                f.expect("unknown",false,2);
+                f.endpoint->tick();
+                check(f.endpoint->closeAfterWrite && f.m.startShifts.back().moved==-1 &&
+                    f.m.text==L"\x6d4b\x8bd5" && f.m.writeCalls==0 && f.m.selections==0,
+                    "lost range after movement cannot acknowledge or repeat an empty write");
+                continue;
+            }
+            f.expect("applied",true,2);
+            const bool applied=behavior!=Host::DiscardDelete;
             check(f.m.writeRanges.size()==1 &&
-                f.m.writeRanges[0].first==(collapsed?2:1) &&
+                f.m.writeRanges[0].first==1 &&
                 f.m.writeRanges[0].last==2 && f.m.writeRanges[0].replacementUnits==0,
                 "capture the final range independently of edge movement");
             if(!selected) {
                 check(f.m.startShifts.size()==2 && f.m.startShifts.back().moved==-1,
-                    "edge moves even when final range is empty");
+                    "edge moves before nonempty deletion");
             } else {
                 check(f.m.startShifts.empty(),"a selection bypasses range construction");
             }
@@ -774,7 +863,7 @@ void dispatcherDeleteReadbackAndRecovery() {
             check(f.m.writeRanges.size()==1,"successful callback is not replayed");
             f.edit();f.endpoint->tick();f.expect("applied",true,3);
             check(f.endpoint->identity.generation==generation && f.m.writeRanges.size()==2 &&
-                f.m.text==(applied?L"\x6d4b" L"new":collapsed?L"\x6d4b\x8bd5" L"new":L"\x6d4b" L"new" L"\x8bd5"),
+                f.m.text==(applied?L"\x6d4b" L"new":L"\x6d4b" L"new" L"\x8bd5"),
                 "new user input after a deletion is written once");
         }
     }
@@ -787,11 +876,10 @@ void dispatcherDeleteReadbackAndRecovery() {
         sequence.backspace();sequence.endpoint->tick();sequence.expect("applied",true,id);
         check(sequence.m.text.size()==(id==2?1U:0U),"repeated deletion stops at document start");
     }
-    check(sequence.m.writeRanges.size()==4 && sequence.m.writeRanges[2].first==0 &&
-        sequence.m.writeRanges[2].last==0 && sequence.m.writeRanges[3].first==0 &&
-        sequence.m.writeRanges[3].last==0,"boundary no-ops do not delete prior text twice");
+    check(sequence.m.writeRanges.size()==2 && sequence.m.selections==2,
+        "boundary no-ops do not issue empty mutations");
     sequence.edit();sequence.endpoint->tick();sequence.expect("applied",true,6);
-    check(sequence.m.text==L"new" && sequence.m.writeRanges.size()==5,"typing works after repeated boundary no-ops");
+    check(sequence.m.text==L"new" && sequence.m.writeRanges.size()==3,"typing works after repeated boundary no-ops");
 }
 
 void dispatcherDiagnosticsPreserveV2() {
@@ -1004,7 +1092,7 @@ int main() {
         actualEligibilityQueries();edits();selectionFailuresAndSelectedBackspace();limitedRangeCharacterization();
         diagnosticsAreOptionalAndContentFree();diagnosticsDescribeLimitedRanges();
         focusedChildLease();failures();reentrantRevocation();readonlyStatusAndEpochs();
-        eligibilityRevokesDelayedEdits();newBindingDoesNotReviveOldCallback();selectionReadReentrancy();
+        eligibilityRevokesDelayedEdits();newBindingDoesNotReviveOldCallback();selectionReadReentrancy();continuousConfirmedText();
         dispatcherRequestCompletionPaths();requestReturnReentrancyKeepsOriginalLease();
         statusQueryReentrancyKeepsOriginalObservation();bindingQueryOutputsCannotTargetReentrantBinding();
         dispatcherDeleteFailuresStayUnknown();dispatcherDeleteReadbackAndRecovery();

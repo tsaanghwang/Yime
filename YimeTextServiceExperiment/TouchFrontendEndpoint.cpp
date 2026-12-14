@@ -1,4 +1,5 @@
 #include "TouchFrontendEndpoint.h"
+#include "ConfirmedTextCommit.h"
 #include "TouchDeploymentIdentity.h"
 #include "TouchFrontendDiagnostic.h"
 #include "ModuleState.h"
@@ -250,7 +251,8 @@ const char* sessionRejection(const SessionIdentity& identity, const std::shared_
 }
 
 // Navigation/deletion use Unicode scalar boundaries, not half a surrogate pair.
-HRESULT step(ITfRange* range, TfEditCookie cookie, int direction, td::Recorder* diagnostic = nullptr) {
+HRESULT step(ITfRange* range, TfEditCookie cookie, int direction, td::Recorder* diagnostic = nullptr,
+             LONG* deletionShift = nullptr) {
     ComPtr<ITfRange> probe; HRESULT hr = range->Clone(&probe);
     observe(diagnostic, {td::Stage::Clone, hr, true}); if (FAILED(hr)) return hr;
     LONG moved = 0;
@@ -262,11 +264,14 @@ HRESULT step(ITfRange* range, TfEditCookie cookie, int direction, td::Recorder* 
     hr = probe->GetText(cookie, 0, text, 2, &count);
     observe(diagnostic, {td::Stage::ProbeText, hr, true, 2, 0, count}); if (FAILED(hr)) return hr;
     int width = count == 2 && text[0] >= 0xd800 && text[0] <= 0xdbff && text[1] >= 0xdc00 && text[1] <= 0xdfff ? 2 : 1;
-    // Keep the existing width/movement semantics, including boundary no-ops.
     if (direction < 0) hr = range->ShiftStart(cookie, -width, &moved, nullptr);
     else hr = range->ShiftEnd(cookie, width, &moved, nullptr);
     observe(diagnostic, {td::Stage::StepShift, hr, true, direction < 0 ? -width : width, moved, count, 0, width == 2});
     if (SUCCEEDED(hr)) {
+        if (deletionShift) {
+            if (moved != 0 && moved != direction * width) return E_UNEXPECTED;
+            *deletionShift = moved;
+        }
         hr = range->Collapse(cookie, direction < 0 ? TF_ANCHOR_START : TF_ANCHOR_END);
         observe(diagnostic, {td::Stage::Collapse, hr, true, 0, 0, 0, 0, direction < 0 ? TF_ANCHOR_START : TF_ANCHOR_END});
     }
@@ -303,12 +308,31 @@ private:
     HRESULT apply(TfEditCookie cookie) noexcept {
         auto* context = lease_->context.Get();
         auto* diagnostic = &lease_->diagnostic;
+        if (!text_.empty()) {
+            using namespace yime::experiment;
+            // Resolve the live selection at the host's insertion point. No
+            // document snapshot or classification of the focused widget.
+            return CommitConfirmedText(context, cookie, text_, InsertedRange::Required,
+                [&] { return lease_->valid(diagnostic); },
+                [&](CommitStep step, HRESULT result) {
+                    switch (step) {
+                    case CommitStep::Query:
+                        observe(diagnostic, {td::Stage::QueryInsert, result, true}); break;
+                    case CommitStep::Insert:
+                        observe(diagnostic, {td::Stage::InsertTextAtSelection, result, true}); break;
+                    case CommitStep::Collapse:
+                        observe(diagnostic, {td::Stage::Collapse, result, true, 0, 0, 0, 0, TF_ANCHOR_END}); break;
+                    case CommitStep::Select:
+                        observe(diagnostic, {td::Stage::SetSelection, result, true, 1, 0, 0, TF_AE_NONE}); break;
+                    }
+                });
+        }
         TF_SELECTION selection{}; ULONG fetched = 0;
         HRESULT hr = context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &fetched);
         observe(diagnostic, {td::Stage::GetSelection, hr, true, 1, selection.range != nullptr, fetched,
             static_cast<uint64_t>(selection.style.ase), selection.style.fInterimChar});
-        if (FAILED(hr) || fetched != 1 || !selection.range) return FAILED(hr) ? hr : E_FAIL;
         ComPtr<ITfRange> range; range.Attach(selection.range);
+        if (hr != S_OK || fetched != 1 || !range) return FAILED(hr) ? hr : E_FAIL;
         auto select = [&](ITfRange* r, TfActiveSelEnd end) {
             if (!lease_->valid(diagnostic)) return E_ABORT;
             TF_SELECTION value{}; value.range = r; value.style.ase = end; value.style.fInterimChar = FALSE;
@@ -326,16 +350,8 @@ private:
             observe(diagnostic, {td::Stage::Clone, result, true});
             return result;
         };
-        if (!text_.empty()) {
-            if (!lease_->valid(diagnostic)) return E_ABORT;
-            hr = range->SetText(cookie, 0, text_.data(), static_cast<LONG>(text_.size()));
-            // Do not log the insertion length or any part of the text payload.
-            observe(diagnostic, {td::Stage::SetText, hr, true, 0, 0, 0, 0, 0});
-            if (SUCCEEDED(hr)) hr = collapse(range.Get(), TF_ANCHOR_END);
-            return SUCCEEDED(hr) ? select(range.Get(), TF_AE_END) : hr;
-        }
         BOOL empty = FALSE; hr = range->IsEmpty(cookie, &empty);
-        observe(diagnostic, {td::Stage::IsEmpty, hr, true, 0, 0, 0, 0, empty}); if (FAILED(hr)) return hr;
+        observe(diagnostic, {td::Stage::IsEmpty, hr, true, 0, 0, 0, 0, empty}); if (hr != S_OK) return FAILED(hr) ? hr : E_UNEXPECTED;
         if (key_ == "SelectAll") {
             ComPtr<ITfRange> start, end;
             hr = context->GetStart(cookie, &start); if (FAILED(hr)) return hr;
@@ -347,11 +363,33 @@ private:
         if (key_ == "Backspace" || key_ == "Delete") {
             if (empty) {
                 ComPtr<ITfRange> edge; hr = clone(range.Get(), &edge); if (FAILED(hr)) return hr;
-                hr = step(edge.Get(), cookie, key_ == "Backspace" ? -1 : 1, diagnostic); if (FAILED(hr)) return hr;
+                LONG moved = 0;
+                hr = step(edge.Get(), cookie, key_ == "Backspace" ? -1 : 1, diagnostic, &moved);
+                if (FAILED(hr)) return hr;
+                if (!moved) {
+                    // A store may refuse movement even away from its boundary.
+                    // Only a verified boundary can be a successful no-op.
+                    ComPtr<ITfRange> limit;
+                    hr = key_ == "Backspace" ? context->GetStart(cookie, &limit) : context->GetEnd(cookie, &limit);
+                    if (FAILED(hr)) return hr;
+                    if (hr != S_OK || !limit) return E_UNEXPECTED;
+                    LONG order = 0;
+                    hr = range->CompareStart(cookie, limit.Get(), TF_ANCHOR_START, &order);
+                    observe(diagnostic, {td::Stage::CompareBoundary, hr, true, 0, order});
+                    if (FAILED(hr)) return hr;
+                    if (hr != S_OK || order != 0) return E_UNEXPECTED;
+                    return lease_->valid(diagnostic) ? S_OK : E_ABORT;
+                }
                 hr = key_ == "Backspace" ? range->ShiftStartToRange(cookie, edge.Get(), TF_ANCHOR_START)
                     : range->ShiftEndToRange(cookie, edge.Get(), TF_ANCHOR_END);
                 observe(diagnostic, {td::Stage::ExtendRange, hr, true});
                 if (FAILED(hr)) return hr;
+                // Movement of the cloned edge does not prove the final range
+                // expanded. A lost range must never become a successful write.
+                hr = range->IsEmpty(cookie, &empty);
+                observe(diagnostic, {td::Stage::IsEmpty, hr, true, 0, 0, 0, 0, empty});
+                if (FAILED(hr)) return hr;
+                if (hr != S_OK || empty) return E_UNEXPECTED;
             }
             if (!lease_->valid(diagnostic)) return E_ABORT;
             hr = range->SetText(cookie, 0, L"", 0);

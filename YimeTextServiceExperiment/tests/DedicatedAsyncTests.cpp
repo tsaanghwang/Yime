@@ -1,6 +1,7 @@
 // Actual OS pipe I/O and route/edit-session code with substitute TSF only.
 // Never registers or activates a TIP, opens a window, or edits user text.
 #include "DedicatedTouchRoute.h"
+#include "TouchDeploymentIdentity.h"
 #include "TouchProductIdentity.h"
 #include <iostream>
 #include <stdexcept>
@@ -115,7 +116,7 @@ int broker(const std::wstring& id,const std::wstring& scenario){
     Handle release(OpenEventW(SYNCHRONIZE,FALSE,eventName(id,L"-release").c_str()));
     Handle completed(OpenEventW(EVENT_MODIFY_STATE,FALSE,eventName(id,L"-completed").c_str()));
     check(reached.value && release.value && completed.value,"fixture events");
-    const auto name=L"\\\\.\\pipe\\YimeBroker.18uTouch.v1."+id;
+    const auto name=L"\\\\.\\pipe\\" YIME_TOUCH_BROKER_FAMILY_W+id;
     Handle pipe(CreateNamedPipeW(name.c_str(),PIPE_ACCESS_DUPLEX|FILE_FLAG_FIRST_PIPE_INSTANCE,
         PIPE_TYPE_BYTE|PIPE_READMODE_BYTE|PIPE_WAIT|PIPE_REJECT_REMOTE_CLIENTS,1,65536,16384,0,nullptr));
     check(pipe.value!=INVALID_HANDLE_VALUE,"fixture pipe");
@@ -156,7 +157,7 @@ int broker(const std::wstring& id,const std::wstring& scenario){
 struct Peer {
     static unsigned serial;
     std::wstring id=L"test-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(++serial);
-    std::wstring pipe=L"\\\\.\\pipe\\YimeBroker.18uTouch.v1."+id;
+    std::wstring pipe=L"\\\\.\\pipe\\" YIME_TOUCH_BROKER_FAMILY_W+id;
     Handle reached{CreateEventW(nullptr,TRUE,FALSE,eventName(id,L"-reached").c_str())};
     Handle release{CreateEventW(nullptr,TRUE,FALSE,eventName(id,L"-release").c_str())};
     Handle completed{CreateEventW(nullptr,TRUE,FALSE,eventName(id,L"-completed").c_str())};
