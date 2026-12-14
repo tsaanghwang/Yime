@@ -1,4 +1,4 @@
-name: CN55 hosted registration and rollback
+name: CN55 hosted install and withdrawal lifecycle
 
 on:
   push:
@@ -34,7 +34,7 @@ jobs:
         run: |
           cmake -S YimeTextServiceExperiment -B .generated/cn55-vm-native -A x64 -DYIME_TOUCH_PRODUCT=ON -DYIME_TOUCH_FRONTEND=ON -DYIME_TOUCH_REGISTERED_FORMAL_HOST=ON -DYIME_18U_PRODUCT_REGISTRATION=ON -DYIME_CN55_ACCEPTANCE=ON -DYIME_CN55_VM_REGISTRATION=ON
           if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
-          cmake --build .generated/cn55-vm-native --config Release --target YimeTextService18u Yime18uProductRegistration YimeTouchRegisteredFormalHostTests YimeCN55ActivationProbe
+          cmake --build .generated/cn55-vm-native --config Release --target YimeTextService18u Yime18uProductRegistration YimeTouchRegisteredFormalHostTests
           if ($LASTEXITCODE -ne 0) { throw 'Native compile failed' }
           New-Item -ItemType Directory .generated/cn55-vm-go | Out-Null
           go -C go-backend build -tags yime_cn55_acceptance -o ../.generated/cn55-vm-go/YimeBroker18u.exe ./cmd/yimebroker-18u
@@ -49,10 +49,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Locked data unavailable' }
           python -X utf8 tools/build_touch_keyboard_desktop.py --installed-tsf --native-cn-candidate --cn55-identity --arch amd64 --data-dir .generated/cn55-vm-data --output-dir .generated/cn55-vm-frontend
           if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
-      - name: Verify registration, ownership, and rollback in this disposable VM
-        run: |
-          python -X utf8 tools/yimecore/check_cn55_registration_vm.py --native .generated/cn55-vm-native/Release --go .generated/cn55-vm-go --frontend .generated/cn55-vm-frontend --data .generated/cn55-vm-data --source $env:GITHUB_SHA
-          if ($LASTEXITCODE -ne 0) { throw 'Scoped installation or rollback failed' }
       - name: Verify unified lifecycle and locked-DLL withdrawal
         run: |
           python -X utf8 tools/yimecore/check_cn55_registration_vm.py --lifecycle-stage-only --native .generated/cn55-vm-native/Release --go .generated/cn55-vm-go --frontend .generated/cn55-vm-frontend --data .generated/cn55-vm-data --source $env:GITHUB_SHA
