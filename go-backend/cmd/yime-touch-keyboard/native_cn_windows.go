@@ -42,7 +42,11 @@ type nativeCNContact struct {
 	popup          []nativeCNAction
 }
 
-const nativeCNPopupTimer = 7749
+const (
+	nativeCandidateCollapsedU = .5
+	nativeCandidateExpandedU  = .65
+	nativeCNPopupTimer        = 7749
+)
 const nativeCNPopupDelay = 420 * time.Millisecond
 
 type nativeCNView struct {
@@ -131,10 +135,10 @@ func (a *ui) nativeKeyBox(k nativeCNKey) rect {
 }
 func (a *ui) nativeCandidateBox(i, count int) rect {
 	if a.nativeCN.expanded {
-		return a.nativeBox(1.5+float64(i%3)*5, float64(i/3)*.65, 5, .65)
+		return a.nativeBox(1.5+float64(i%3)*5, float64(i/3)*nativeCandidateExpandedU, 5, nativeCandidateExpandedU)
 	}
 	w := 15 / float64(max(count, 1))
-	return a.nativeBox(1.5+float64(i)*w, 0, w, .5)
+	return a.nativeBox(1.5+float64(i)*w, 0, w, nativeCandidateCollapsedU)
 }
 func (a *ui) nativeDown(id uint32, x, y int32) {
 	v := a.nativeCN
@@ -472,10 +476,15 @@ func (a *ui) drawNativeCN(dc uintptr, r rect) {
 			}
 		}
 	}
+	candidateRowU := nativeCandidateCollapsedU
+	if v.expanded {
+		candidateRowU = nativeCandidateExpandedU
+	}
+	candidateRowPx := int32(math.Floor(candidateRowU * unit))
 	for i, c := range state.Candidates {
 		b := a.nativeCandidateBox(i, len(state.Candidates))
 		fill(dc, rect{b.L + 1, b.T + 1, b.R - 1, b.B - 1}, 0x333842)
-		txt(c.Text, b, 0xffffff, 0x25|0x8000)
+		fonts.drawCandidate(dc, c.Text, b, candidateRowPx)
 	}
 	for _, g := range v.contacts {
 		if g.stamp != p.stamp() || !g.popupReady() {

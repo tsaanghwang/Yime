@@ -284,3 +284,51 @@ func TestNativeCNPagingPositionAndDirection(t *testing.T) {
 		t.Fatal("the left paging key did not return to the original page")
 	}
 }
+
+func TestNativeCNCandidateTextFillsRowWithoutOverflow(t *testing.T) {
+	a := nativeCNFixture(t)
+	d := newKeycapDIB(t, 220, 150)
+	var fonts nativeCNFonts
+	defer fonts.close()
+	G("SetBkMode").Call(d.dc, 1)
+	var previousInk int32
+	for _, expanded := range []bool{false, true} {
+		a.nativeCN.expanded = expanded
+		b := a.nativeCandidateBox(0, 9)
+		row := b.B - b.T
+		box := rect{10, 12, 172, 12 + row}
+		for _, label := range []string{"\u4e2d\u6587", "\u4e2d\u6587\u5019\u9009\u957f\u77ed\u4e0d\u540c\u606f\u663e\u793a\u6d4b\u8bd5"} {
+			fill(d.dc, rect{0, 0, d.width, d.height}, 0)
+			fonts.drawCandidate(d.dc, label, box, row)
+			G("GdiFlush").Call()
+			top, bottom := d.height, int32(-1)
+			for y := int32(0); y < d.height; y++ {
+				for x := int32(0); x < d.width; x++ {
+					if d.pixels[y*d.width+x]&0xffffff == 0 {
+						continue
+					}
+					if !inside(box, x, y) {
+						t.Fatalf("candidate ink escaped row: (%d,%d) box=%+v", x, y, box)
+					}
+					top, bottom = min(top, y), max(bottom, y)
+				}
+			}
+			ink := bottom - top + 1
+			if ink <= 15 || top <= box.T || bottom >= box.B-1 {
+				t.Fatalf("candidate not enlarged or clipped: ink=%d row=%d span=%d..%d", ink, row, top, bottom)
+			}
+			if label == "\u4e2d\u6587" {
+				if ink <= previousInk {
+					t.Fatal("the taller expanded row should permit larger text")
+				}
+				previousInk = ink
+			}
+		}
+		a.o.NativeCNWide = true
+		widened := a.nativeCandidateBox(0, 9)
+		a.o.NativeCNWide = false
+		if widened.T != b.T || widened.B != b.B {
+			t.Fatal("horizontal widen changed candidate row height")
+		}
+	}
+}

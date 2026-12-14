@@ -11,6 +11,7 @@ import (
 type nativeCNFonts struct {
 	sizes                       [4]int32
 	center, control, top, glyph uintptr
+	candidate                   map[int32]uintptr
 }
 
 func nativeCapFontSizes(unit float64) [4]int32 {
@@ -26,6 +27,9 @@ func (f *nativeCNFonts) close() {
 		if h != 0 {
 			G("DeleteObject").Call(h)
 		}
+	}
+	for _, h := range f.candidate {
+		G("DeleteObject").Call(h)
 	}
 	*f = nativeCNFonts{}
 }
@@ -45,6 +49,52 @@ func (f *nativeCNFonts) ensure(unit float64) {
 	f.control = makeFont(sizes[1], "Segoe UI", 500)
 	f.top = makeFont(sizes[2], "Segoe UI", 500)
 	f.glyph = makeFont(sizes[3], "YinYuan", 400)
+}
+
+// The candidate row has its own font. Positive lfHeight requests the whole
+// line cell, not just the em; the selected face/fallback can still differ,
+// so measure the actual string before drawing. Width only controls ellipsis.
+func (f *nativeCNFonts) drawCandidate(dc uintptr, label string, b rect, rowPx int32) {
+	if label == "" {
+		return
+	}
+	margin := max(int32(2), rowPx/16)
+	b.L, b.R = b.L+4, b.R-4
+	b.T, b.B = b.T+margin, b.B-margin
+	if b.R <= b.L || b.B <= b.T {
+		return
+	}
+	// Keep font size stable across the row's occasional one-pixel rounding.
+	target := min(rowPx-2*margin, b.B-b.T)
+	initial, _, _ := G("GetCurrentObject").Call(dc, 6) // OBJ_FONT
+	defer G("SelectObject").Call(dc, initial)
+	v := utf16.Encode([]rune(label))
+	const single = uintptr(0x20) | drawTextNoPrefix
+	for size := target; size >= 1; {
+		h := f.candidate[size]
+		if h == 0 {
+			h, _, _ = G("CreateFontW").Call(uintptr(size), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, ptr(str("Microsoft YaHei UI")))
+			if h == 0 {
+				return
+			}
+			if f.candidate == nil {
+				f.candidate = make(map[int32]uintptr)
+			}
+			f.candidate[size] = h
+		}
+		G("SelectObject").Call(dc, h)
+		var m rect
+		U("DrawTextW").Call(dc, uintptr(unsafe.Pointer(&v[0])), uintptr(len(v)), uintptr(unsafe.Pointer(&m)), single|0x400)
+		if m.B > 0 && m.B <= target {
+			G("SetTextColor").Call(dc, 0xffffff)
+			text(dc, label, b, single|0x5|0x8000)
+			return
+		}
+		if m.B <= 0 {
+			return
+		}
+		size -= max(1, m.B-target)
+	}
 }
 
 func nativeBGR(rgb uint32) uintptr {
