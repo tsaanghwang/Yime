@@ -110,7 +110,7 @@ func (a *ui) pollAutoFocus(now time.Time) {
 		}
 		a.invalidate()
 	}
-	if !a.autoFocusAllowed() || a.host.blocked || f.pending || len(a.previewTouches) != 0 {
+	if !a.autoFocusAllowed() || a.host.blocked || f.pending || len(a.previewTouches) != 0 || a.nativeCN != nil && len(a.nativeCN.contacts) != 0 {
 		return
 	}
 	current := a.host.current()

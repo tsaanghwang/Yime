@@ -94,8 +94,12 @@ func execute(o options) error {
 	if o.NativeCNWide && !o.NativeCN {
 		return fmt.Errorf("--native-cn-wide requires --native-cn-phase1")
 	}
-	if o.NativeCN && ((!o.Preview && !o.OwnTSFDemo) || o.Host || o.InstalledTSF || o.Smoke || o.CheckPackage || o.CheckData || o.TouchUI || o.PenRecontactMS != 0 || o.GeometryExplicit || o.Profile != "" || o.WindowSizing != "" && o.WindowSizing != "auto") {
-		return fmt.Errorf("--native-cn-phase1 requires --preview or the isolated own TSF package; no installed, host-input, old layout options or pen timer")
+	nativeInstalled := o.NativeCN && installedNativeCNPackage == "1" && installedTSFOnly == "1" && !o.Preview && !o.OwnTSFDemo
+	if o.NativeCN && ((!o.Preview && !o.OwnTSFDemo && !nativeInstalled) || o.Host || o.InstalledTSF && !nativeInstalled || o.Smoke || o.CheckPackage || o.CheckData || o.TouchUI || o.PenRecontactMS != 0 || o.GeometryExplicit || o.Profile != "" || o.WindowSizing != "" && o.WindowSizing != "auto") {
+		return fmt.Errorf("--native-cn-phase1 requires a supported preview or packaged TSF route; no legacy host input, geometry overrides or pen timer")
+	}
+	if installedNativeCNPackage != "" && !nativeInstalled && !(o.NativeCN && o.Preview) && !o.CheckPackage && !o.CheckData {
+		return fmt.Errorf("this native CN package requires its explicit matrix launcher")
 	}
 	if o.NativeCN && o.OwnTSFDemo && ownTSFDemoPackage != "1" {
 		return fmt.Errorf("native CN TSF requires the packaged own-host test")

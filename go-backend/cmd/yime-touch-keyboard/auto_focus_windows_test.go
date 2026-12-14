@@ -528,3 +528,50 @@ func TestAutoFocusPreSendCancellationFaultRecoversWithoutReview(t *testing.T) {
 		t.Fatal("fresh input did not work after pre-send cancellation")
 	}
 }
+
+func TestRegisteredNativeCNExternalFocusContract(t *testing.T) {
+	first, second := &autoUITestSession{}, &autoUITestSession{}
+	next := frontendSession(first)
+	a, target := autoUIFixture(t, func(hostTarget) (frontendSession, error) { return next, nil })
+	native := nativeCNFixture(t)
+	a.nativeCN, a.s = native.nativeCN, native.s
+	a.o.NativeCN = true
+	a.loseHostFocus("waiting for verified test context")
+	nativeTap(t, a, "CN.SOUND.M06")
+	if a.preview.snapshot.State.RawInput != "" || len(a.preview.editor.text) != 0 {
+		t.Fatal("unbound native input fell back to the local editor")
+	}
+	now := time.Now()
+	settleAutoUI(t, a, now, func() bool { return a.tsf == first })
+	pending := func() (int32, int32, string) {
+		previewAction(t, a.preview, "input", "a", "")
+		r := a.nativeCandidateBox(0, len(a.preview.snapshot.State.Candidates))
+		return (r.L + r.R) / 2, (r.T + r.B) / 2, a.preview.snapshot.State.Candidates[0].Text
+	}
+	x, y, expected := pending()
+	a.down(41, x, y)
+	a.up(41, x, y)
+	a.up(41, x, y)
+	if _, edits, _ := first.counts(); edits != 1 || first.texts[0] != expected || len(a.preview.editor.text) != 0 {
+		t.Fatal("A did not receive exactly one verified candidate")
+	}
+	x, y, _ = pending()
+	a.down(42, x, y)
+	next = second
+	*target = hostTarget{Window: 21, Focus: 22, Process: 23, Thread: 24}
+	a.up(42, x, y)
+	if _, edits, _ := first.counts(); edits != 1 {
+		t.Fatal("old contact wrote to A after focus moved")
+	}
+	if _, edits, _ := second.counts(); edits != 0 {
+		t.Fatal("old contact wrote to B")
+	}
+	settleAutoUI(t, a, now.Add(2*time.Second), func() bool { return a.tsf == second })
+	a.up(42, x, y)
+	x, y, expected = pending()
+	a.down(43, x, y)
+	a.up(43, x, y)
+	if _, edits, _ := second.counts(); edits != 1 || second.texts[0] != expected {
+		t.Fatal("a fresh B contact did not deliver exactly once")
+	}
+}

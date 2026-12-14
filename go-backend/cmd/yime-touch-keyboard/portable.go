@@ -109,10 +109,10 @@ func preparePortable(o *options, root, expected string) error {
 		}
 		o.DataDir = data
 	}
-	if o.NativeCN && o.OwnTSFDemo {
+	if o.NativeCN && (o.OwnTSFDemo || o.InstalledTSF || installedNativeCNPackage == "1") {
 		for _, f := range nativeCNDemoAssets {
 			if len(r.Files[f]) != 64 {
-				return fmt.Errorf("native CN demo asset not bound: %s", f)
+				return fmt.Errorf("native CN matrix asset not bound: %s", f)
 			}
 		}
 	}

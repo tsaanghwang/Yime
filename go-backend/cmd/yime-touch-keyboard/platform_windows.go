@@ -321,6 +321,9 @@ func run(o options) error {
 		a.showGlyphs = true
 		if o.Host {
 			a.initHost()
+			if o.NativeCN && o.InstalledTSF {
+				a.loseHostFocus("Waiting for the dedicated 18u TSF profile in the target document")
+			}
 			defer a.stopAutoFocus()
 		}
 	}
@@ -350,12 +353,14 @@ func run(o options) error {
 		title = "Yime Native CN Phase 1 (local preview)"
 		if o.OwnTSFDemo {
 			title = "Yime Native CN Phase 1 (isolated TSF test)"
+		} else if o.InstalledTSF {
+			title = "Yime Native CN Phase 1 (registered TSF)"
 		}
 	}
 	if o.Host {
 		title = "Yime 18u 中文宿主输入实验"
 	}
-	if o.InstalledTSF {
+	if o.InstalledTSF && !o.NativeCN {
 		title = "Yime 18u 安装版触控键盘 · TSF"
 	}
 	if o.OwnTSFDemo {

@@ -38,6 +38,8 @@ type nativeCNContact struct {
 	mod, layer     string
 	alt            bool
 	stamp          previewStamp
+	delivery       deliveryTicket
+	generation     uint64
 	started        time.Time
 	popup          []nativeCNAction
 }
@@ -142,10 +144,13 @@ func (a *ui) nativeCandidateBox(i, count int) rect {
 }
 func (a *ui) nativeDown(id uint32, x, y int32) {
 	v := a.nativeCN
-	if a.autoMinimized || v.contacts[id] != nil {
+	if a.hostBusy || a.autoMinimized || v.contacts[id] != nil {
 		return
 	}
-	g := &nativeCNContact{key: -1, candidate: -1, x: x, y: y, stamp: a.preview.stamp()}
+	g := &nativeCNContact{key: -1, candidate: -1, x: x, y: y, stamp: a.preview.stamp(), generation: a.cancelGeneration}
+	if a.host != nil {
+		g.delivery = a.host.ticket()
+	}
 	if a.preview.candidatesEnabled() {
 		n := len(a.preview.snapshot.State.Candidates)
 		for i := 0; i < n; i++ {
@@ -202,6 +207,9 @@ func (a *ui) nativeMove(id uint32, x, y int32) {
 	}
 }
 func (a *ui) nativeUp(id uint32, x, y int32) {
+	if a.hostBusy {
+		return
+	}
 	v := a.nativeCN
 	g := v.contacts[id]
 	if g == nil {
@@ -210,8 +218,15 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 	a.nativeMove(id, x, y)
 	delete(v.contacts, id)
 	defer a.invalidate()
-	if g.stamp != a.preview.stamp() {
+	if g.stamp != a.preview.stamp() || g.generation != a.cancelGeneration {
 		return
+	}
+	if a.host != nil && (g.key < 0 || !a.nativeWindowControl(v.spec.Keys[g.key])) {
+		a.hostBusy = true
+		defer func() { a.hostBusy = false }()
+		if !a.validateNativeCNHost(g) {
+			return
+		}
 	}
 	if g.candidate >= 0 {
 		if !g.left {
@@ -282,8 +297,28 @@ func (a *ui) nativePopupBox(g *nativeCNContact, i int) rect {
 	}
 	return a.nativeBox(x+float64(i), y, 1, .65)
 }
+func (a *ui) nativeWindowControl(k nativeCNKey) bool {
+	return k.Action.Value == "minimizeTaskbar" || k.Action.Value == "settings" || k.Action.Value == "candidateToggle"
+}
+
 func (a *ui) nativeControlWhileUnbound(k nativeCNKey) bool {
-	return k.Action.Value == "minimizeTaskbar" || (a.demo != nil && k.Action.Value == "settings")
+	return k.Action.Value == "minimizeTaskbar" || ((a.demo != nil || a.o.InstalledTSF) && k.Action.Value == "settings")
+}
+
+func (a *ui) validateNativeCNHost(g *nativeCNContact) bool {
+	// This branch may never dispatch to the local editor or the legacy emitter.
+	if !a.o.InstalledTSF || a.follow == nil {
+		return false
+	}
+	if !pumpHostMessages() || g.generation != a.cancelGeneration || !a.host.valid(g.delivery) {
+		a.autoFocusChanged()
+		return false
+	}
+	if !a.validateAutoFocus(g.delivery, g.generation) || g.stamp != a.preview.stamp() {
+		return false
+	}
+	a.hostSink(g.delivery, g.generation)
+	return a.preview.emit != nil
 }
 
 func (a *ui) nativeError(err error) {
@@ -294,6 +329,9 @@ func (a *ui) nativeError(err error) {
 	a.touchMessage = ""
 }
 func (a *ui) nativeFeedback(err error, click bool) {
+	if a.host != nil && err != nil && a.preview.fault {
+		a.loseHostFocus("TSF edit not confirmed; do not replay")
+	}
 	a.nativeError(err)
 	if err == nil && click && !a.preview.fault {
 		a.acceptedInputSerial++
@@ -315,6 +353,12 @@ func (a *ui) nativeAction(action nativeCNAction, stamp previewStamp) error {
 		}
 		// The lab service intentionally accepts only ASCII literal events.
 		// As in the browser, Unicode symbols go to the isolated editor, not the coding engine.
+		if a.o.InstalledTSF {
+			if p.emit == nil || p.fault {
+				return fmt.Errorf("TSF document is not ready")
+			}
+			return p.emitEdit(tk.Output{Text: action.Value})
+		}
 		if p.emit != nil || p.bridge != nil {
 			return fmt.Errorf("literal editing is not enabled for the native CN own TSF test")
 		}
@@ -330,6 +374,10 @@ func (a *ui) nativeAction(action nativeCNAction, stamp previewStamp) error {
 		case "settings":
 			if a.demo != nil && p.fault {
 				return a.rebindOwnDemo()
+			}
+			if a.o.InstalledTSF && a.host != nil && a.host.blocked {
+				a.resumeAutoFocus() // Explicit acknowledgement, not a replay.
+				return nil
 			}
 			if a.h != 0 {
 				wasWide := a.o.NativeCNWide
@@ -468,6 +516,11 @@ func (a *ui) drawNativeCN(dc uintptr, r rect) {
 				}
 				if out := a.demo.client.last.ReadbackText; out != "" {
 					msg += " | " + out
+				}
+			} else if a.o.InstalledTSF {
+				msg = a.status
+				if a.touchMessage != "" {
+					msg = a.touchMessage
 				}
 			} else if out := p.editor.display(); out != "" {
 				msg += " | " + out
