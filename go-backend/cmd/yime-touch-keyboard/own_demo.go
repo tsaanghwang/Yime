@@ -18,6 +18,11 @@ import (
 
 const ownDemoHostName = "YimeTouchBridgeDemoHost.exe"
 
+var nativeCNDemoAssets = [...]string{
+	"docs/testing/touch-keyboard/2026-12-13/yime-touch-keyboard-layout-cn-custom-matrix.json",
+	"docs/testing/touch-keyboard/2026-12-13/yime-touch-keyboard-cn-phase1-contract.json",
+}
+
 type demoIdentity struct {
 	Layout     string `json:"layoutSHA256"`
 	Dictionary string `json:"dictionarySHA256"`

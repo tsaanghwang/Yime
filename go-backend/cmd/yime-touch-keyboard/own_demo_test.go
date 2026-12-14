@@ -112,3 +112,27 @@ func TestOwnDemoChildSelfTestIsExplicit(t *testing.T) {
 		t.Fatal("focus-away acknowledged while active")
 	}
 }
+
+func TestNativeCNOwnTSFRequiresPackagedAssets(t *testing.T) {
+	original := ownTSFDemoPackage
+	ownTSFDemoPackage = ""
+	defer func() { ownTSFDemoPackage = original }()
+	if e := execute(options{NativeCN: true, OwnTSFDemo: true}); e == nil || !strings.Contains(e.Error(), "packaged own-host test") {
+		t.Fatal("source native CN build entered the own-host path", e)
+	}
+	for _, incompatible := range []options{
+		{NativeCN: true, OwnTSFDemo: true, InstalledTSF: true},
+		{NativeCN: true, OwnTSFDemo: true, Host: true},
+		{NativeCN: true, OwnTSFDemo: true, Preview: true},
+	} {
+		ownTSFDemoPackage = "1"
+		if e := execute(incompatible); e == nil {
+			t.Fatal("allowed an incompatible native CN host entry", incompatible)
+		}
+	}
+	root, hash := portableFixture(t)
+	o := options{NativeCN: true, OwnTSFDemo: true}
+	if e := preparePortable(&o, root, hash); e == nil || !strings.Contains(e.Error(), "asset not bound") {
+		t.Fatal("native CN assets were not tied to the package", e)
+	}
+}

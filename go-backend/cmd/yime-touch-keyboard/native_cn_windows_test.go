@@ -3,11 +3,13 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/tsaanghwang/Yime/go-backend/internal/keyboardlab"
+	bridge "github.com/tsaanghwang/Yime/go-backend/internal/touchhostbridge"
 	tk "github.com/tsaanghwang/Yime/go-backend/internal/touchkeyboard"
 )
 
@@ -330,5 +332,68 @@ func TestNativeCNCandidateTextFillsRowWithoutOverflow(t *testing.T) {
 		if widened.T != b.T || widened.B != b.B {
 			t.Fatal("horizontal widen changed candidate row height")
 		}
+	}
+}
+
+func TestNativeCNBridgeTargetsAndStaleContact(t *testing.T) {
+	a := nativeCNFixture(t)
+	root, data := bridgeUIData(t)
+	bodies := map[string]string{}
+	target := "A"
+	bind := func(name string, epoch uint64) {
+		p, err := newBridgePreview(root, data, bridge.Focus{Context: name, Epoch: epoch}, func(c bridge.Commit) (bridge.Outcome, error) {
+			bodies[name] += c.Text
+			return bridge.Applied, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(p.retire)
+		a.preview = p
+		a.cancel()
+		p.bridge.before = func() error {
+			if target != name {
+				p.retire()
+				a.cancel()
+				return fmt.Errorf("test focus changed")
+			}
+			return nil
+		}
+	}
+	bind("A", 1)
+	start := func() (int32, int32, string) {
+		for _, k := range a.nativeCN.spec.Keys {
+			if l := k.Layers["bottomLeft"]; l.Action.Kind == "encode" && a.nativeCN.codes[l.Action.Value] == "a" {
+				nativeTap(t, a, k.ID)
+				break
+			}
+		}
+		if len(a.preview.snapshot.State.Candidates) == 0 {
+			t.Fatal("native candidate list missing")
+		}
+		q := a.nativeCandidateBox(0, len(a.preview.snapshot.State.Candidates))
+		return (q.L + q.R) / 2, (q.T + q.B) / 2, a.preview.snapshot.State.Candidates[0].Text
+	}
+	x, y, expected := start()
+	a.down(9, x, y)
+	a.up(9, x, y)
+	a.up(9, x, y)
+	if bodies["A"] != expected || len(a.preview.editor.text) != 0 {
+		t.Fatal("candidate did not commit exactly once through the bridge")
+	}
+	x, y, _ = start()
+	a.down(9, x, y)
+	target = "B"
+	a.up(9, x, y)
+	if bodies["B"] != "" || bodies["A"] != expected {
+		t.Fatal("stale contact reached the old or new document")
+	}
+	bind("B", 2)
+	a.up(9, x, y)
+	x, y, next := start()
+	a.down(9, x, y)
+	a.up(9, x, y)
+	if bodies["B"] != next || bodies["A"] != expected {
+		t.Fatal("fresh B contact did not write just B")
 	}
 }

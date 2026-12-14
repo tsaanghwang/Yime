@@ -66,7 +66,7 @@ func main() {
 	flag.BoolVar(&o.TouchUI, "touch-ui", false, "opt-in compact touchscreen view with settings and large editing controls")
 	flag.StringVar(&o.WindowSizing, "window-sizing", "auto", "auto: installed touch frontend fits the work area; fit/calibrated explicitly select display sizing")
 	flag.IntVar(&o.PenRecontactMS, "pen-recontact-ms", 0, "preview trial: suppress rapid same-pen same-key recontact; 0 disables, maximum250ms")
-	flag.BoolVar(&o.NativeCN, "native-cn-phase1", false, "opt-in Win32 CN matrix with local-only output")
+	flag.BoolVar(&o.NativeCN, "native-cn-phase1", false, "opt-in Win32 CN matrix for local preview or the isolated own TSF package")
 	flag.BoolVar(&o.NativeCNWide, "native-cn-wide", false, "stretch only the width of the native CN experiment")
 	flag.Parse()
 	o.GeometryExplicit = hasGeometryOptions(flag.CommandLine)
@@ -94,8 +94,11 @@ func execute(o options) error {
 	if o.NativeCNWide && !o.NativeCN {
 		return fmt.Errorf("--native-cn-wide requires --native-cn-phase1")
 	}
-	if o.NativeCN && (!o.Preview || o.Host || o.InstalledTSF || o.OwnTSFDemo || o.Smoke || o.CheckPackage || o.CheckData || o.TouchUI || o.PenRecontactMS != 0 || o.GeometryExplicit || o.Profile != "" || o.WindowSizing != "" && o.WindowSizing != "auto") {
-		return fmt.Errorf("--native-cn-phase1 requires isolated --preview; no installed, host-input, old layout options or pen timer")
+	if o.NativeCN && ((!o.Preview && !o.OwnTSFDemo) || o.Host || o.InstalledTSF || o.Smoke || o.CheckPackage || o.CheckData || o.TouchUI || o.PenRecontactMS != 0 || o.GeometryExplicit || o.Profile != "" || o.WindowSizing != "" && o.WindowSizing != "auto") {
+		return fmt.Errorf("--native-cn-phase1 requires --preview or the isolated own TSF package; no installed, host-input, old layout options or pen timer")
+	}
+	if o.NativeCN && o.OwnTSFDemo && ownTSFDemoPackage != "1" {
+		return fmt.Errorf("native CN TSF requires the packaged own-host test")
 	}
 	if o.WindowSizing != "" && o.WindowSizing != "auto" && o.WindowSizing != "fit" && o.WindowSizing != "calibrated" {
 		return fmt.Errorf("unknown window-sizing %q; use auto, fit or calibrated", o.WindowSizing)
@@ -110,7 +113,7 @@ func execute(o options) error {
 		if o.Host || o.Preview || o.EnglishOnly || o.Smoke || o.HostSmoke || o.CheckData || o.CheckPackage || o.InputTrace != "" || o.Shot != "" || o.PenRecontactMS != 0 || o.DataReport != "" {
 			return fmt.Errorf("own TSF demo cannot combine with other execution modes")
 		}
-		o.TouchUI = true
+		o.TouchUI = !o.NativeCN
 		o.KeyView = "original"
 	}
 	if o.PenRecontactMS < 0 || o.PenRecontactMS > 250 || o.PenRecontactMS != 0 && (!o.Preview || !o.TouchUI || o.Host || o.EnglishOnly || o.CheckData || o.CheckPackage || o.Smoke || o.HostSmoke || o.Shot != "") {

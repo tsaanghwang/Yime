@@ -300,7 +300,9 @@ func run(o options) error {
 		}
 		a.previewTouches = map[uint32]*previewGesture{}
 		a.status = "中文预览：输出仅在下方文本区；无系统输入。鼠标/模拟检查不代表手指或笔验收。"
-		if a.demo != nil {
+		if a.demo != nil && o.NativeCN {
+			a.status = "TSF pending: press the gear to bind the isolated test editor"
+		} else if a.demo != nil {
 			a.status = "独立 TSF 自有宿主演示；先显式重绑；非安装输入法"
 		}
 		fontPath, err := filepath.Abs(filepath.Join(o.Root, "go-backend/input_methods/yime/data/fonts/YinYuan-Regular.ttf"))
@@ -346,6 +348,9 @@ func run(o options) error {
 	}
 	if o.NativeCN {
 		title = "Yime Native CN Phase 1 (local preview)"
+		if o.OwnTSFDemo {
+			title = "Yime Native CN Phase 1 (isolated TSF test)"
+		}
 	}
 	if o.Host {
 		title = "Yime 18u 中文宿主输入实验"

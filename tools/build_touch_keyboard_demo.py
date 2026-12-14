@@ -12,6 +12,11 @@ from touch_keyboard_resources import ROOT, digest, generated, verify
 
 HOST = 'YimeTouchBridgeDemoHost.exe'
 SCOPE = 'isolated-own-tsf-demo-development-only'
+NATIVE_CN_ASSETS = (
+    'docs/testing/touch-keyboard/2026-12-13/yime-touch-keyboard-layout-cn-custom-matrix.json',
+    'docs/testing/touch-keyboard/2026-12-13/yime-touch-keyboard-cn-phase1-contract.json',
+)
+NATIVE_CN_LAUNCHER = 'Start Native CN Isolated TSF Test.cmd'
 
 
 def validate_host(path):
@@ -31,7 +36,7 @@ def inventory(output):
     return {p.relative_to(output).as_posix(): digest(p) for p in sorted(output.rglob('*')) if p.is_file()}
 
 
-def build(output, data, host):
+def build(output, data, host, native_cn=False):
     host = validate_host(host)
     output = generated(output)
     if output == ROOT / '.generated' or output.exists() and any(output.iterdir()):
@@ -56,6 +61,21 @@ SHA-256 仅身份校验，不是数字签名。physicalAcceptance/installedProdu
 USER_GUIDE 与本说明一致；不包含旧外部目标绑定/SendInput 启动说明。
 ''', encoding='utf-8')
     (output / 'USER_GUIDE.zh-CN.md').write_text((output / 'README.txt').read_text(encoding='utf-8'), encoding='utf-8')
+    launch = 'Start Isolated TSF Demo.cmd'
+    if native_cn:
+        for path in NATIVE_CN_ASSETS:
+            dst = output / path
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / path, dst)
+        (output / launch).unlink()
+        launch = NATIVE_CN_LAUNCHER
+        (output / launch).write_bytes(b'@echo off\r\n"%~dp0YimeTouchKeyboard.exe" --own-tsf-demo --native-cn-phase1 --key-sound click\r\n')
+        (output / 'README.txt').write_text(
+            '18u x 5.5u Native CN isolated TSF test. Isolated Windows x64 test environment only.\n'
+            'When disconnected click the gear to bind the dedicated child editor; while bound it adjusts width.\n'
+            'Explicit rebind after minimize or focus loss; only the dedicated test document accepts edits.\n'
+            'No installation, TIP registration, external application output or SendInput.\n', encoding='utf-8')
+        shutil.copyfile(output / 'README.txt', output / 'USER_GUIDE.zh-CN.md')
     git = ['git', '-c', 'core.fsmonitor=false']
     head = subprocess.check_output(git + ['rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     dirty = bool(subprocess.check_output(git + ['status', '--porcelain'], cwd=ROOT, text=True).strip())
@@ -70,7 +90,7 @@ USER_GUIDE 与本说明一致；不包含旧外部目标绑定/SendInput 启动�
                    cwd=ROOT/'go-backend', env=dict(os.environ, GOOS='windows', GOARCH='amd64', CGO_ENABLED='0'), check=True)
     manifest = dict(schemaVersion=1, scope=SCOPE, sourceCommit=head, sourceChanges=dirty,
                     architecture='windows-amd64', portableResourcesSHA256=bound, nativeHostSHA256=digest(output/HOST),
-                    defaultLauncher='Start Isolated TSF Demo.cmd', completeChineseResources=True,
+                    defaultLauncher=launch, completeChineseResources=True,
                     mode='variable', inputLanguage='chinese', physicalAcceptance=False, installedProductAcceptance=False,
                     userDesktopExecutionApproved=False, files=inventory(output))
     if os.environ.get('GITHUB_ACTIONS') == 'true':
@@ -84,4 +104,5 @@ if __name__ == '__main__':
     p.add_argument('--output-dir',type=Path,default=ROOT/'.generated/touch-keyboard-own-tsf-demo')
     p.add_argument('--data-dir',type=Path,default=ROOT/'.generated/touch-keyboard-resources')
     p.add_argument('--host',type=Path,required=True)
-    a=p.parse_args(); build(a.output_dir,a.data_dir,a.host)
+    p.add_argument('--native-cn', action='store_true', help='package the 5.5u native CN matrix instead of the older layout launcher')
+    a=p.parse_args(); build(a.output_dir,a.data_dir,a.host,native_cn=a.native_cn)

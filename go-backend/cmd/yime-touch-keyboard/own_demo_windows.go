@@ -39,7 +39,11 @@ func (a *ui) initOwnDemo() error {
 		return e
 	}
 	a.preview = p
-	a.stopDemoSession("自有 TSF 演示：点击“重绑”启用；固定 CN/变码")
+	if a.o.NativeCN {
+		a.stopDemoSession("TSF pending: press the gear to bind the isolated test editor")
+	} else {
+		a.stopDemoSession("自有 TSF 演示：点击“重绑”启用；固定 CN/变码")
+	}
 	return nil
 }
 func (a *ui) stopDemoSession(reason string) {
@@ -156,6 +160,17 @@ func (a *ui) ownDemoSmoke() error {
 		U("SendMessageW").Call(a.h, 0x0202, 0, packed)
 	}
 	key := func(code string) error {
+		if a.nativeCN != nil {
+			for _, k := range a.nativeCN.spec.Keys {
+				l := k.Layers["bottomLeft"]
+				if l.Action.Kind == "encode" && a.nativeCN.codes[l.Action.Value] == code {
+					r := a.nativeKeyBox(k)
+					tap((r.L+r.R)/2, (r.T+r.B)/2)
+					return nil
+				}
+			}
+			return fmt.Errorf("canonical input missing on native CN matrix")
+		}
 		for _, k := range a.s.Board.Keys {
 			v := a.s.View(k)
 			if v.Action.Type == "input" && v.Action.ASCII == code {
@@ -167,6 +182,19 @@ func (a *ui) ownDemoSmoke() error {
 		return fmt.Errorf("canonical input missing on own UI")
 	}
 	bind := func() error {
+		if a.nativeCN != nil {
+			for _, k := range a.nativeCN.spec.Keys {
+				if k.Action.Value == "settings" {
+					r := a.nativeKeyBox(k)
+					tap((r.L+r.R)/2, (r.T+r.B)/2)
+					if a.preview.fault {
+						return fmt.Errorf("native CN own-host bind failed: %s", a.touchMessage)
+					}
+					return nil
+				}
+			}
+			return fmt.Errorf("native CN bind key missing")
+		}
 		for _, k := range a.s.Board.Keys {
 			if k.Action.Type == "touch-ui" && k.Action.Key == "reset" {
 				r := a.keyPixelRect(k)
@@ -194,6 +222,9 @@ func (a *ui) ownDemoSmoke() error {
 		}
 		expected += a.preview.snapshot.State.Candidates[0].Text
 		r := a.candidateRect(0)
+		if a.nativeCN != nil {
+			r = a.nativeCandidateBox(0, len(a.preview.snapshot.State.Candidates))
+		}
 		x, y := (r.L+r.R)/2, (r.T+r.B)/2
 		tap(x, y)
 		U("SendMessageW").Call(a.h, 0x0202, 0, uintptr(uint32(uint16(x))|uint32(uint16(y))<<16))
@@ -201,6 +232,23 @@ func (a *ui) ownDemoSmoke() error {
 			return fmt.Errorf("actual own-host readback mismatch")
 		}
 		if n == 0 {
+			var pending uintptr
+			if a.nativeCN != nil {
+				for _, code := range probe["variable"] {
+					if e = key(string(code)); e != nil {
+						return e
+					}
+				}
+				if len(a.preview.snapshot.State.Candidates) == 0 {
+					return fmt.Errorf("native CN stale candidate fixture missing")
+				}
+				q := a.nativeCandidateBox(0, len(a.preview.snapshot.State.Candidates))
+				pending = uintptr(uint32(uint16((q.L+q.R)/2)) | uint32(uint16((q.T+q.B)/2))<<16)
+				U("SendMessageW").Call(a.h, 0x0201, 0, pending)
+				if a.nativeCN.contacts[0] == nil {
+					return fmt.Errorf("native CN stale candidate press not captured")
+				}
+			}
 			// Test-only native operation transfers real foreground to a second
 			// window owned by the same child, without broad foreground grants.
 			if _, e = a.demo.client.call("test-focus-away", nil); e != nil {
@@ -213,8 +261,18 @@ func (a *ui) ownDemoSmoke() error {
 			if !a.preview.fault {
 				return fmt.Errorf("invalidation retained old session")
 			}
+			if a.nativeCN != nil {
+				U("ShowWindow").Call(a.h, 7) // minimize; the host is already invalid
+				U("SendMessageW").Call(a.h, 0x0112, 0xf120, 0)
+			}
 			if e = bind(); e != nil {
 				return e
+			}
+			if a.nativeCN != nil {
+				U("SendMessageW").Call(a.h, 0x0202, 0, pending)
+				if len(a.preview.snapshot.State.Candidates) != 0 {
+					return fmt.Errorf("native CN restored stale candidates")
+				}
 			}
 			if a.demo.client.last.ReadbackText != expected {
 				return fmt.Errorf("rebind changed actual body")
@@ -227,6 +285,9 @@ func (a *ui) ownDemoSmoke() error {
 	}
 	if a.demo.closeErr != nil {
 		return a.demo.closeErr
+	}
+	if a.nativeCN != nil {
+		fmt.Println("PASS native-cn-own-tsf-matrix: 18u x 5.5u pinned matrix, native own-document readback only")
 	}
 	fmt.Println("PASS own-tsf-demo-package-ui: real full-resource UI, two native commits/readback, duplicate UP, explicit rebind, own UI/host close; not physical or installed acceptance")
 	return nil

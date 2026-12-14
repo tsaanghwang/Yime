@@ -160,7 +160,7 @@ func (a *ui) nativeDown(id uint32, x, y int32) {
 	}
 	for i, k := range v.spec.Keys {
 		box := a.nativeKeyBox(k)
-		if k.Phase1 == "deferred" || !inside(box, x, y) || (a.preview.fault && k.Action.Value != "minimizeTaskbar") {
+		if k.Phase1 == "deferred" || !inside(box, x, y) || (a.preview.fault && !a.nativeControlWhileUnbound(k)) {
 			continue
 		}
 		g.key, g.area = i, box
@@ -282,6 +282,10 @@ func (a *ui) nativePopupBox(g *nativeCNContact, i int) rect {
 	}
 	return a.nativeBox(x+float64(i), y, 1, .65)
 }
+func (a *ui) nativeControlWhileUnbound(k nativeCNKey) bool {
+	return k.Action.Value == "minimizeTaskbar" || (a.demo != nil && k.Action.Value == "settings")
+}
+
 func (a *ui) nativeError(err error) {
 	if err != nil {
 		a.touchMessage = err.Error()
@@ -311,8 +315,8 @@ func (a *ui) nativeAction(action nativeCNAction, stamp previewStamp) error {
 		}
 		// The lab service intentionally accepts only ASCII literal events.
 		// As in the browser, Unicode symbols go to the isolated editor, not the coding engine.
-		if p.emit != nil {
-			return fmt.Errorf("native CN local preview refuses a host sink")
+		if p.emit != nil || p.bridge != nil {
+			return fmt.Errorf("literal editing is not enabled for the native CN own TSF test")
 		}
 		p.editor.insert(action.Value)
 		return nil
@@ -324,6 +328,9 @@ func (a *ui) nativeAction(action nativeCNAction, stamp previewStamp) error {
 			}
 			return nil
 		case "settings":
+			if a.demo != nil && p.fault {
+				return a.rebindOwnDemo()
+			}
 			if a.h != 0 {
 				wasWide := a.o.NativeCNWide
 				a.o.NativeCNWide = !wasWide
@@ -454,7 +461,15 @@ func (a *ui) drawNativeCN(dc uintptr, r rect) {
 			if a.touchMessage != "" {
 				msg = a.touchMessage
 			}
-			if out := p.editor.display(); out != "" {
+			if a.demo != nil {
+				msg = a.status
+				if a.touchMessage != "" {
+					msg = a.touchMessage
+				}
+				if out := a.demo.client.last.ReadbackText; out != "" {
+					msg += " | " + out
+				}
+			} else if out := p.editor.display(); out != "" {
 				msg += " | " + out
 			}
 			nativeDrawCaption(dc, msg, b, 0xffffff, fonts.top, a.font)
