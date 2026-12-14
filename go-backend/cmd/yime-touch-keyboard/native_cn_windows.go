@@ -46,6 +46,8 @@ const nativeCNPopupDelay = 420 * time.Millisecond
 
 type nativeCNView struct {
 	spec      nativeCNContract
+	palette   keyboardlab.CNPhase1Palette
+	fonts     nativeCNFonts
 	codes     map[string]string
 	contacts  map[uint32]*nativeCNContact
 	latched   map[string]bool
@@ -55,11 +57,11 @@ type nativeCNView struct {
 }
 
 func newNativeCNView(root, layoutID string) (*nativeCNView, error) {
-	raw, codes, err := keyboardlab.ReadCNPhase1(root, layoutID)
+	raw, codes, palette, err := keyboardlab.ReadCNPhase1(root, layoutID)
 	if err != nil {
 		return nil, err
 	}
-	v := &nativeCNView{codes: codes}
+	v := &nativeCNView{codes: codes, palette: palette}
 	if err := json.Unmarshal(raw, &v.spec); err != nil {
 		return nil, err
 	}
@@ -208,7 +210,7 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 	}
 	if g.candidate >= 0 {
 		if !g.left {
-			a.nativeError(a.preview.selectCandidate(a.preview.candidate(g.candidate)))
+			a.nativeFeedback(a.preview.selectCandidate(a.preview.candidate(g.candidate)), true)
 		} else if math.Abs(float64(x-g.x)) > 7 {
 			delta := 1
 			if x > g.x {
@@ -221,7 +223,7 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 	if g.popupReady() {
 		for i, p := range g.popup {
 			if inside(a.nativePopupBox(g, i), x, y) {
-				a.nativeError(a.nativeAction(p, g.stamp))
+				a.nativeFeedback(a.nativeAction(p, g.stamp), true)
 				return
 			}
 		}
@@ -233,6 +235,7 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 	if g.mod != "" {
 		if !g.used {
 			v.latched[g.mod] = !v.latched[g.mod]
+			a.nativeFeedback(nil, true)
 		}
 		return
 	}
@@ -248,13 +251,17 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 				delete(v.contacts, pid)
 			}
 		}
+		a.nativeFeedback(nil, true)
 		return
 	}
 	action := k.Action
 	if k.Layers != nil {
 		action = k.Layers[g.layer].Action
 	}
-	a.nativeError(a.nativeAction(action, g.stamp))
+	if action.Kind == "" {
+		return // no action on contradictory modifiers
+	}
+	a.nativeFeedback(a.nativeAction(action, g.stamp), action.Value != "minimizeTaskbar")
 }
 
 func (g *nativeCNContact) popupReady() bool {
@@ -277,6 +284,14 @@ func (a *ui) nativeError(err error) {
 	}
 	a.touchMessage = ""
 }
+func (a *ui) nativeFeedback(err error, click bool) {
+	a.nativeError(err)
+	if err == nil && click && !a.preview.fault {
+		a.acceptedInputSerial++
+		a.clickFeedback()
+	}
+}
+
 func (a *ui) nativeAction(action nativeCNAction, stamp previewStamp) error {
 	p, v := a.preview, a.nativeCN
 	if stamp != p.stamp() {
@@ -348,7 +363,10 @@ func (a *ui) nativeAction(action nativeCNAction, stamp previewStamp) error {
 
 func (a *ui) drawNativeCN(dc uintptr, r rect) {
 	v, p := a.nativeCN, a.preview
-	fill(dc, r, 0x101010)
+	fill(dc, r, nativeBGR(v.palette.Background))
+	unit := tk.UnitMM * a.ppm
+	fonts := &v.fonts
+	fonts.ensure(unit)
 	G("SetBkMode").Call(dc, 1)
 	old, _, _ := G("SelectObject").Call(dc, a.font)
 	defer G("SelectObject").Call(dc, old)
@@ -360,15 +378,24 @@ func (a *ui) drawNativeCN(dc uintptr, r rect) {
 	}
 	state := p.snapshot.State
 	for _, k := range v.spec.Keys {
-		b := a.nativeKeyBox(k)
-		face := uintptr(0x303030)
-		if k.Action.Value == "levelLock" && v.lock != "unlocked" {
-			face = 0x604332
+		b := nativeCapBox(a.nativeKeyBox(k), unit)
+		face := v.palette.Keys[k.ID]
+		if k.Action.Value == "levelLock" {
+			switch v.lock {
+			case "shiftLock":
+				face = 0xea580c
+			case "altGrLock":
+				face = 0x0078d4
+			}
 		}
-		fill(dc, rect{b.L + 1, b.T + 1, b.R - 1, b.B - 1}, face)
+		nativeDrawCap(dc, b, face, unit)
+		captionFont := fonts.control
+		if k.RectU[3] <= .5 {
+			captionFont = fonts.top
+		}
 		switch {
 		case k.Phase1 == "deferred":
-			txt(k.Legend, b, 0x777777, 0x25)
+			nativeDrawCaption(dc, k.Legend, b, 0x777777, captionFont, a.font)
 		case k.Layers != nil:
 			for _, name := range []string{"topLeft", "bottomLeft", "bottomRight"} {
 				l := k.Layers[name]
@@ -377,21 +404,25 @@ func (a *ui) drawNativeCN(dc uintptr, r rect) {
 					label = a.glyphs[l.Action.Value]
 				}
 				if name == layer || (layer == "reject" && name == "bottomLeft") {
+					font, fallback := fonts.center, a.font
 					if l.Action.Kind == "encode" && label != l.Legend && a.glyphFont != 0 {
-						G("SelectObject").Call(dc, a.glyphFont)
-						txt(label, b, 0xffffff, 0x25)
-						G("SelectObject").Call(dc, a.font)
-					} else {
-						txt(label, b, 0xffffff, 0x25)
+						font, fallback = fonts.glyph, a.glyphFont
 					}
+					color := uint32(0xffffff)
+					if name == "topLeft" {
+						color = 0xb2ff59
+					} else if name == "bottomRight" {
+						color = 0x38bdf8
+					}
+					nativeDrawCaption(dc, label, b, color, font, fallback)
 					continue
 				}
 				t := b
-				c := uintptr(0x7bc6a2)
+				c := nativeBGR(0xb2ff59)
 				if name == "bottomRight" {
 					t.L = (t.L + t.R) / 2
 					t.T = (t.T + t.B) / 2
-					c = 0xe2b681
+					c = nativeBGR(0x38bdf8)
 				} else {
 					t.R = (t.L + t.R) / 2
 					if name == "bottomLeft" {
@@ -409,9 +440,9 @@ func (a *ui) drawNativeCN(dc uintptr, r rect) {
 			top, bot := b, b
 			top.B = (b.T + b.B) / 2
 			bot.T = top.B
-			txt(state.RawInput, top, 0xffffff, 0x25)
+			nativeDrawCaption(dc, state.RawInput, top, 0xffffff, fonts.top, a.font)
 			if len(state.Candidates) > 0 {
-				txt(state.Candidates[0].Text, bot, 0xd8f0da, 0x25)
+				nativeDrawCaption(dc, state.Candidates[0].Text, bot, 0xdaf0d8, fonts.top, a.font)
 			}
 		case k.DisplayRole == "status":
 			msg := "Local preview"
@@ -421,7 +452,7 @@ func (a *ui) drawNativeCN(dc uintptr, r rect) {
 			if out := p.editor.display(); out != "" {
 				msg += " | " + out
 			}
-			txt(msg, b, 0xffffff, 0x25|0x8000)
+			nativeDrawCaption(dc, msg, b, 0xffffff, fonts.top, a.font)
 		default:
 			label := k.Legend
 			switch k.Action.Value {
@@ -433,7 +464,7 @@ func (a *ui) drawNativeCN(dc uintptr, r rect) {
 					label = "⋮⋮⋮"
 				}
 			}
-			txt(label, b, 0xffffff, 0x25)
+			nativeDrawCaption(dc, label, b, 0xffffff, captionFont, a.font)
 		}
 	}
 	for i, c := range state.Candidates {
@@ -448,7 +479,7 @@ func (a *ui) drawNativeCN(dc uintptr, r rect) {
 		for i, item := range g.popup {
 			b := a.nativePopupBox(g, i)
 			fill(dc, rect{b.L + 1, b.T + 1, b.R - 1, b.B - 1}, 0x52496b)
-			txt(item.Value, b, 0xffffff, 0x25)
+			nativeDrawCaption(dc, item.Value, b, 0xffffff, fonts.control, a.font)
 		}
 	}
 }

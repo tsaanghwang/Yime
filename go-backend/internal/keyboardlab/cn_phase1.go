@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -18,15 +19,16 @@ const phase1Folder = "docs/testing/touch-keyboard/2026-12-13"
 type phase1Model struct {
 	Contract json.RawMessage   `json:"contract"`
 	Codes    map[string]string `json:"codes"`
+	palette  CNPhase1Palette
 }
 
 // ReadCNPhase1 uses the same pinned source and input projection checks for both renderers.
-func ReadCNPhase1(root, layoutID string) (json.RawMessage, map[string]string, error) {
+func ReadCNPhase1(root, layoutID string) (json.RawMessage, map[string]string, CNPhase1Palette, error) {
 	model, err := loadCNPhase1(root, layoutID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, CNPhase1Palette{}, err
 	}
-	return model.Contract, model.Codes, nil
+	return model.Contract, model.Codes, model.palette, nil
 }
 
 func loadCNPhase1(root, layoutID string) (*phase1Model, error) {
@@ -47,6 +49,7 @@ func loadCNPhase1(root, layoutID string) (*phase1Model, error) {
 		}
 		Keys []struct {
 			ID     string
+			Source struct{ Row, Key int }
 			Layers map[string]struct{ Action struct{ Kind, Value string } }
 		}
 	}
@@ -56,6 +59,7 @@ func loadCNPhase1(root, layoutID string) (*phase1Model, error) {
 	if spec.Version != 1 || spec.Status != "preview-contract-not-runtime" || spec.GeometrySource.File != source || spec.EncodingRegistry.File != projection || spec.EncodingRegistry.Map != "input_id_to_key" || spec.EncodingRegistry.IDCount != 75 || len(spec.Keys) != 88 {
 		return nil, fmt.Errorf("unrecognized CN phase 1 contract")
 	}
+	var matrix []byte
 	for p, want := range map[string]string{phase1Folder + "/" + source: spec.GeometrySource.SHA256, projection: spec.EncodingRegistry.SHA256} {
 		got, err := read(p)
 		if err != nil {
@@ -64,6 +68,13 @@ func loadCNPhase1(root, layoutID string) (*phase1Model, error) {
 		if !matchesPhase1Digest(got, want) {
 			return nil, fmt.Errorf("CN phase 1 source digest mismatch: %s", p)
 		}
+		if p != projection {
+			matrix = got
+		}
+	}
+	palette, slots, err := readCNPhase1Palette(matrix)
+	if err != nil {
+		return nil, err
 	}
 	rb, e := read(projection)
 	if e != nil {
@@ -85,6 +96,11 @@ func loadCNPhase1(root, layoutID string) (*phase1Model, error) {
 			return nil, fmt.Errorf("duplicate or missing CN key ID")
 		}
 		keys[k.ID] = true
+		color, ok := slots[[2]int{k.Source.Row, k.Source.Key}]
+		if !ok {
+			return nil, fmt.Errorf("missing CN key color for %s", k.ID)
+		}
+		palette.Keys[k.ID] = color
 		for _, layer := range k.Layers {
 			if layer.Action.Kind == "encode" {
 				v := layer.Action.Value
@@ -99,7 +115,68 @@ func loadCNPhase1(root, layoutID string) (*phase1Model, error) {
 	if len(used) != 75 {
 		return nil, fmt.Errorf("incomplete CN input actions")
 	}
-	return &phase1Model{Contract: raw, Codes: registry.Codes}, nil
+	return &phase1Model{Contract: raw, Codes: registry.Codes, palette: palette}, nil
+}
+
+// CNPhase1Palette holds RGB values read from the same hash-verified KLE matrix.
+type CNPhase1Palette struct {
+	Background uint32
+	Keys       map[string]uint32
+}
+
+func readCNPhase1Palette(raw []byte) (CNPhase1Palette, map[[2]int]uint32, error) {
+	var rows []json.RawMessage
+	colorOf := func(s string) (uint32, error) {
+		if len(s) != 7 || s[0] != '#' {
+			return 0, fmt.Errorf("invalid CN color %q", s)
+		}
+		n, err := strconv.ParseUint(s[1:], 16, 24)
+		return uint32(n), err
+	}
+	p := CNPhase1Palette{Keys: map[string]uint32{}}
+	if err := json.Unmarshal(raw, &rows); err != nil || len(rows) < 2 {
+		return p, nil, fmt.Errorf("invalid CN palette matrix")
+	}
+	var meta struct{ Backcolor string }
+	if err := json.Unmarshal(rows[0], &meta); err != nil {
+		return p, nil, err
+	}
+	var err error
+	if p.Background, err = colorOf(meta.Backcolor); err != nil {
+		return p, nil, err
+	}
+	slots := make(map[[2]int]uint32)
+	// KLE key colors persist across both keys and rows until the next c property.
+	var color uint32
+	colored := false
+	for i, row := range rows[1:] {
+		var entries []json.RawMessage
+		if err := json.Unmarshal(row, &entries); err != nil {
+			return p, nil, err
+		}
+		key := 0
+		for _, entry := range entries {
+			if entry[0] == '"' {
+				key++
+				if !colored {
+					return p, nil, fmt.Errorf("missing CN color for row %d, key %d", i+1, key)
+				}
+				slots[[2]int{i + 1, key}] = color
+				continue
+			}
+			var props struct{ C *string }
+			if err := json.Unmarshal(entry, &props); err != nil {
+				return p, nil, err
+			}
+			if props.C != nil {
+				if color, err = colorOf(*props.C); err != nil {
+					return p, nil, err
+				}
+				colored = true
+			}
+		}
+	}
+	return p, slots, nil
 }
 
 // Git checkouts may translate line endings without changing the pinned contents.

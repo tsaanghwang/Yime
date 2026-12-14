@@ -384,6 +384,9 @@ func run(o options) error {
 	}
 	defer func() {
 		U("DestroyWindow").Call(h)
+		if a.nativeCN != nil {
+			a.nativeCN.fonts.close()
+		}
 		if a.font != 0 {
 			G("DeleteObject").Call(a.font)
 		}

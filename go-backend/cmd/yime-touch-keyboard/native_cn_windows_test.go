@@ -153,3 +153,108 @@ func TestNativeCNControlLegends(t *testing.T) {
 		t.Fatalf("missing controls: %v", want)
 	}
 }
+
+func TestNativeCNKeycapStyleAndSound(t *testing.T) {
+	a := nativeCNFixture(t)
+	p := a.nativeCN.palette
+	if len(p.Keys) != 88 || p.Background != 0x030303 ||
+		p.Keys["CN.CTL.settings"] != 0x222222 ||
+		p.Keys["CN.CTL.home"] != 0x222222 ||
+		p.Keys["CN.SOUND.M06"] != 0x333333 {
+		t.Fatalf("unexpected layout palette: %v", p)
+	}
+	box := rect{0, 0, 76, 76}
+	if cap := nativeCapBox(box, 76); cap.L <= box.L || cap.T <= box.T || cap.R >= box.R || cap.B >= box.B {
+		t.Fatal("keycap gap must inset paint without changing the hit rectangle")
+	}
+	sizes := nativeCapFontSizes(76)
+	if sizes[0] <= sizes[1] || sizes[1] <= sizes[2] || sizes[2] >= 38 {
+		t.Fatalf("invalid central/control/half-key font sizes: %v", sizes)
+	}
+
+	clicks := countKeyClicks(a, true)
+	x, y := nativePoint(t, a, "CN.SOUND.M06")
+	a.down(1, x, y)
+	if *clicks != 0 {
+		t.Fatal("key clicked before release")
+	}
+	a.up(1, x, y)
+	a.up(1, x, y)
+	if *clicks != 1 || a.preview.snapshot.State.RawInput == "" {
+		t.Fatal("accepted key must click exactly once")
+	}
+
+	nativeTap(t, a, "CN.CTL.altGrLeft")
+	nativeTap(t, a, "CN.SOUND.M06") // literal is rejected during an unconfirmed combination
+	nativeTap(t, a, "CN.CTL.emoji") // deferred key
+	a.down(2, x, y)
+	a.move(2, -10, -10)
+	a.up(2, x, y)
+	if *clicks != 2 {
+		t.Fatalf("rejected, deferred or cancelled gestures clicked; total %d", *clicks)
+	}
+
+	nativeTap(t, a, "CN.CTL.escape")
+	if *clicks != 3 {
+		t.Fatal("accepted function key did not click")
+	}
+	a.o.KeySound = "off"
+	nativeTap(t, a, "CN.SOUND.M06")
+	if *clicks != 3 {
+		t.Fatal("local sound setting did not silence the keyboard")
+	}
+}
+
+func TestNativeCNKeycapsRenderCenteredLayers(t *testing.T) {
+	a := nativeCNFixture(t)
+	root := filepath.Join("..", "..", "..")
+	private, err := loadPrivateFont(filepath.Join(root, "go-backend", "input_methods", "yime", "data", "fonts", "YinYuan-Regular.ttf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer private.Close()
+	a.glyphs, err = loadPreviewGlyphs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := int32(-15)
+	a.font, _, _ = G("CreateFontW").Call(uintptr(size), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, ptr(str("Segoe UI")))
+	a.glyphFont, _, _ = G("CreateFontW").Call(uintptr(size), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, ptr(str("YinYuan")))
+	defer G("DeleteObject").Call(a.font)
+	defer G("DeleteObject").Call(a.glyphFont)
+	defer a.nativeCN.fonts.close()
+	w, h, _ := a.windowGeometry(a.ppm)
+	d := newKeycapDIB(t, int32(w), int32(h))
+	bounds := rect{0, 0, int32(w), int32(h)}
+	x, y := nativePoint(t, a, "CN.SOUND.M06")
+	sx, sy := nativePoint(t, a, "CN.CTL.settings")
+	for _, tc := range []struct {
+		lock string
+		ink  uint32
+	}{{"unlocked", 0xffffff}, {"shiftLock", 0xb2ff59}, {"altGrLock", 0x38bdf8}} {
+		a.nativeCN.lock = tc.lock
+		a.drawNativeCN(d.dc, bounds)
+		G("GdiFlush").Call()
+		pixel := func(x, y int32) uint32 { return d.pixels[y*d.width+x] & 0xffffff }
+		ink := func(cx, cy, radius int32, want uint32) int32 {
+			top, bottom := cy+radius+1, cy-radius-1
+			for yy := cy - radius; yy <= cy+radius; yy++ {
+				for xx := cx - radius; xx <= cx+radius; xx++ {
+					if pixel(xx, yy) == want {
+						top, bottom = min(top, yy), max(bottom, yy)
+					}
+				}
+			}
+			return bottom - top + 1
+		}
+		if got := ink(x, y, 21, tc.ink); got < 7 {
+			t.Errorf("%s large central glyph missing or too small: %d pixels; font sizes=%v", tc.lock, got, a.nativeCN.fonts.sizes)
+		}
+		if got := ink(sx, sy, 17, 0xffffff); got < 7 || got > 24 {
+			t.Fatalf("half-height settings glyph outside ink size range: %d", got)
+		}
+		if pixel(0, sy) != 0x030303 || pixel(sx-12, sy-12) != 0x222222 || pixel(x-28, y+26) != 0x333333 {
+			t.Fatal("background gap or exact JSON key face colors lost in rendering")
+		}
+	}
+}
