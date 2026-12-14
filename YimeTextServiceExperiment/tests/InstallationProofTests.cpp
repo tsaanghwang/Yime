@@ -28,12 +28,12 @@ struct Fixture {
         fs::create_directory(root/kInstalled18uDirectory);fs::create_directory(root/L".setup");
         dll=root/kInstalled18uDirectory/L"YimeTextService18u.dll";
         write(dll,"synthetic DLL bytes: never loaded");
-        marker={{"format","yime-simple-install-1"},{"product","yimecore-18u"},{"target",kInstalled18uTarget},{"version","fixture.1"}};
-        descriptor={{"schema","installed-18u-product-v1"},{"product","yimecore-18u"},{"sourceCommit",std::string(40,'a')},
-            {"identity",{{"clsid","{6DFACE1F-562E-4773-A9D6-D5753A314711}"},{"profile","{1BD904AC-3194-4419-B70A-5574100F18B3}"}}},
+        marker={{"format","yime-simple-install-1"},{"product",YIME_TOUCH_PACKAGE_PRODUCT},{"target",kInstalled18uTarget},{"version","fixture.1"}};
+        descriptor={{"schema","installed-18u-product-v1"},{"product",YIME_TOUCH_PACKAGE_PRODUCT},{"sourceCommit",std::string(40,'a')},
+            {"identity",{{"clsid",YIME_TOUCH_CLSID_TEXT},{"profile",YIME_TOUCH_PROFILE_TEXT}}},
             {"architecture",kInstalled18uDescriptorArchitecture},{"language","CN"},{"mode","variable"},{"autostart",false},
             {"files",Json::array({row(kInstalled18uDllMember,dll)})}};
-        manifest={{"format","yime-simple-package-18u-1"},{"product","yimecore-18u"},{"target",kInstalled18uTarget},
+        manifest={{"format","yime-simple-package-18u-1"},{"product",YIME_TOUCH_PACKAGE_PRODUCT},{"target",kInstalled18uTarget},
             {"host_architecture",kInstalled18uHostArchitecture},{"tsf64_architecture",kInstalled18uTsfArchitecture},{"version","fixture.1"}};
     }
     ~Fixture(){std::error_code error;fs::remove_all(root,error);}
@@ -57,7 +57,18 @@ struct Fixture {
         descriptor["files"].push_back({{"path","bin/YimeTouchKeyboard.exe"},{"bytes",uint64_t(7)},{"sha256",std::string(64,'a')}});
     }
 };
-int main(){try{
+int wmain(int argc,wchar_t** argv){try{
+#ifdef YIME_CN55_MYCOMPUTER_REGISTRATION
+    if(argc==2){
+        const auto status=yime18uinstallation::Verify(argv[1],false);
+        check(status==S_OK,"staged CN55 installation proof refused");
+        std::cout<<"PASS CN55 prepared payload proof; no registration or DLL loading\n";
+        return 0;
+    }
+#else
+    (void)argv;
+#endif
+    check(argc==1,"unexpected arguments");
     check(Installed18uNativeProcess(GetCurrentProcess()),"test must execute natively");
     check(Installed18uNativeMachine(true,0,kInstalled18uMachine),"matching native target");
     check(!Installed18uNativeMachine(false,0,kInstalled18uMachine),"failed query accepted");
