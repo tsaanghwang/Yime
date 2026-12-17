@@ -110,8 +110,25 @@ public:
     STDMETHODIMP SetGravity(TfEditCookie,TfGravity,TfGravity) override{return E_NOTIMPL;}
     STDMETHODIMP GetContext(ITfContext**) override{return E_NOTIMPL;}
 };
+class WrappedView final : public FakeCom<ITfContextView> {
+public:
+    Memory& m;
+    explicit WrappedView(Memory& mem):m(mem){}
+    STDMETHODIMP GetRangeFromPoint(TfEditCookie,const POINT* p,DWORD,ITfRange** out) override {
+        LONG loc=(p->y/20)*10+(std::min)(9L,p->x/10);
+        *out=new Range(m,loc,loc);return S_OK;
+    }
+    STDMETHODIMP GetTextExt(TfEditCookie,ITfRange* r,RECT* b,BOOL* clipped) override {
+        auto pos=static_cast<Range*>(r)->first;
+        const LONG x=(pos%10)*10,y=(pos/10)*20;
+        *b=RECT{x,y,x+1,y+20};*clipped=FALSE;return S_OK;
+    }
+    STDMETHODIMP GetScreenExt(RECT* r) override {*r=RECT{0,0,100,100};return S_OK;}
+    STDMETHODIMP GetWnd(HWND*) override {return E_NOTIMPL;}
+};
 class Context final : public FakeCom<ITfContext>, public ITfInsertAtSelection {
 public:
+    ITfContextView* testView=nullptr;
     Memory m; ComPtr<ITfEditSession> pending;
     bool supportsInsert=true, omitRange=false;
     unsigned inserts=0;
@@ -166,7 +183,10 @@ public:
     STDMETHODIMP GetStart(TfEditCookie,ITfRange** out) override {*out=new Range(m,0,0);return S_OK;}
     STDMETHODIMP GetEnd(TfEditCookie,ITfRange** out) override {LONG n=static_cast<LONG>(m.text.size());*out=new Range(m,n,n);return S_OK;}
     STDMETHODIMP InWriteSession(TfClientId,BOOL*) override{return E_NOTIMPL;}
-    STDMETHODIMP GetActiveView(ITfContextView**) override{return E_NOTIMPL;}
+    STDMETHODIMP GetActiveView(ITfContextView** out) override{
+        if(!testView)return E_NOTIMPL;
+        *out=testView;testView->AddRef();return S_OK;
+    }
     STDMETHODIMP EnumViews(IEnumTfContextViews**) override{return E_NOTIMPL;}
     STDMETHODIMP GetStatus(TF_STATUS* out) override{++statusCalls;*out={};out->dwDynamicFlags=status;if(afterStatus)afterStatus();return statusResult;}
     STDMETHODIMP GetProperty(REFGUID,ITfProperty**) override{return E_NOTIMPL;}
@@ -334,6 +354,34 @@ void fourBoardEdits() {
     lines.m.text=L"ab\r\ncde"; lines.m.first=lines.m.last=1;
     lines.apply({},"LineDown"); check(lines.m.first==5 && lines.m.last==5,"line down");
     lines.apply({},"LineUp"); check(lines.m.first==1 && lines.m.last==1 && !lines.m.writes,"line up");
+    lines.apply({},"LineUp");check(lines.m.first==1,"first row up preserves caret");
+    lines.apply({},"LineEnd");check(lines.m.first==2,"line end before CRLF");
+    lines.apply({},"LineDown");check(lines.m.first==6,"down preserves column");
+    lines.apply({},"LineStart");check(lines.m.first==4,"line start after CRLF");
+    lines.apply({},"PageUp");check(lines.m.first==0,"short page up");
+    lines.apply({},"PageDown");check(lines.m.first==7 && !lines.m.writes,"short page down");
+    Fixture pages;
+    for (int n=0;n<30;++n) pages.m.text+=L"abc\n";
+    pages.m.first=pages.m.last=6;
+    pages.apply({},"PageDown");check(pages.m.first==46,"page down is distinct from document end");
+    pages.apply({},"PageUp");check(pages.m.first==6 && pages.m.selections==2 && !pages.m.writes,"one selection per page");
+    check(pageRows(RECT{0,0,320,400},RECT{0,0,1,20})==19,"viewport overlap");
+    check(pageRows(RECT{},RECT{})==10,"no geometry");
+    Fixture wrapped;
+    WrappedView view(wrapped.m); wrapped.context.testView=&view;
+    wrapped.m.text=std::wstring(120,L'x');wrapped.m.first=wrapped.m.last=4;
+    wrapped.apply({},"PageDown");check(wrapped.m.first==44,"wrapped page retains overlap");
+    wrapped.apply({},"PageUp");check(wrapped.m.first==4,"wrapped page up");
+    wrapped.apply({},"LineDown");check(wrapped.m.first==14,"wrapped next row");
+    wrapped.apply({},"LineStart");check(wrapped.m.first==10,"wrapped home");
+    wrapped.apply({},"LineStart");check(wrapped.m.first==10,"repeated home stays on row");
+    wrapped.apply({},"LineEnd");check(wrapped.m.first==19,"wrapped end");
+    wrapped.apply({},"LineUp");check(wrapped.m.first==9 && !wrapped.m.writes,"wrapped previous row");
+    Fixture scalar;
+    scalar.m.text=L"xy\n\xd83d\xde00" L"z\nq";
+    scalar.m.first=scalar.m.last=1;
+    scalar.apply({},"LineDown");check(scalar.m.first==5,"down skips surrogate pair");
+    scalar.apply({},"LineDown");check(scalar.m.first==8,"column measured in scalars");
     Fixture refused;
     refused.m.maxEndShift=0;
     refused.queue({},"PairASCII");

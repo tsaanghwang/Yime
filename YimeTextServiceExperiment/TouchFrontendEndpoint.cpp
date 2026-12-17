@@ -289,44 +289,153 @@ std::wstring_view pairMarks(std::string_view key) noexcept {
     return {};
 }
 
-// Navigate hard line breaks only. Read a bounded neighborhood inside this
-// edit session. No host text is returned to the frontend or diagnostics.
-HRESULT moveLine(ITfRange* caret, TfEditCookie cookie, bool up) noexcept {
-    ComPtr<ITfRange> span;
-    HRESULT hr = caret->Clone(&span);
-    if (hr != S_OK || !span) return E_FAIL;
-    LONG left = 0, right = 0;
-    if (span->ShiftStart(cookie, -2048, &left, nullptr) != S_OK || left > 0 || left < -2048 ||
-        span->ShiftEnd(cookie, 2048, &right, nullptr) != S_OK || right < 0 || right > 2048) return E_FAIL;
-    WCHAR buf[4096]; ULONG count = 0;
-    if (span->GetText(cookie, 0, buf, 4096, &count) != S_OK || count != ULONG(right-left)) return E_FAIL;
-    auto newline = [&](LONG i){return buf[i] == L'\r' || buf[i] == L'\n';};
-    const LONG at = -left, size = LONG(count);
-    LONG start = at, end = at;
-    while (start && !newline(start-1)) --start;
-    const LONG column = at-start;
-    if (up) {
-        if (!start) return S_OK;
-        end = start-1;
-        if (end && buf[end] == L'\n' && buf[end-1] == L'\r') --end;
-        start = end;
-        while (start && !newline(start-1)) --start;
-        if (!start && left == -2048) return S_OK;
-    } else {
-        while (end<size && !newline(end)) ++end;
-        if (end==size) return S_OK;
-        start=end+1;
-        if (start<size && buf[end]==L'\r' && buf[start]==L'\n') ++start;
-        end=start;
-        while (end<size && !newline(end)) ++end;
-        if (end==size && right==2048 && start+column>=size) return S_OK;
+bool lineNavigation(std::string_view key) noexcept {
+    return key=="LineUp" || key=="LineDown" || key=="LineStart" || key=="LineEnd" ||
+           key=="PageUp" || key=="PageDown";
+}
+
+LONG pageRows(const RECT& area, const RECT& caret) noexcept {
+    const auto height = static_cast<long long>(area.bottom) - area.top;
+    const auto line = static_cast<long long>(caret.bottom) - caret.top;
+    if (height <= 0 || line <= 0) return 10;
+    // Retain one line of overlap for orientation on a full page.
+    return static_cast<LONG>(std::clamp(height/line - 1, 1LL, 256LL));
+}
+
+// For wrapped prose, estimate a page from the first and last visible
+// baselines at the same x. Do not mistake a partly filled last page or a
+// clipped hit for a complete screen. Never use this to bypass TSF.
+LONG visibleSpan(ITfContextView* view, TfEditCookie cookie, const RECT& area, const RECT& box) noexcept {
+    const LONG height=box.bottom-box.top;
+    if (height<=0 || area.bottom-area.top<2*height) return 0;
+    ComPtr<ITfRange> start, end;
+    auto hit=[&](LONG y, ITfRange** out){
+        POINT pt{box.left,y};
+        RECT bounds{}; BOOL clipped=FALSE;
+        return view->GetRangeFromPoint(cookie,&pt,GXFPF_NEAREST|GXFPF_ROUND_NEAREST,out)==S_OK &&
+            *out && view->GetTextExt(cookie,*out,&bounds,&clipped)==S_OK && !clipped &&
+            bounds.top<=y && y<bounds.bottom;
+    };
+    if (!hit(area.top+height/2,&start) || !hit(area.bottom-1-height/2,&end)) return 0;
+    LONG order=0;
+    if (start->CompareStart(cookie,end.Get(),TF_ANCHOR_START,&order)!=S_OK || order>=0 ||
+        start->ShiftEndToRange(cookie,end.Get(),TF_ANCHOR_START)!=S_OK) return 0;
+    WCHAR buf[8192]; ULONG count=0;
+    if (start->GetText(cookie,0,buf,8192,&count)!=S_OK || count>=8192) return 0;
+    return LONG(count);
+}
+
+// Compute a destination before a single SetSelection. View geometry is
+// optional; no host text or coordinates leave the current edit session.
+HRESULT navigateRows(ITfContext* context, ComPtr<ITfRange>& caret, TfEditCookie cookie,
+                     std::string_view key) noexcept {
+    const bool page = key=="PageUp" || key=="PageDown";
+    const bool back = key=="LineUp" || key=="LineStart" || key=="PageUp";
+    const bool edge = key=="LineStart" || key=="LineEnd";
+    LONG lines = page ? 10 : 1, visible=0;
+    ComPtr<ITfContextView> view;
+    RECT area{}, box{};
+    BOOL clipped=FALSE;
+    if (context->GetActiveView(&view)==S_OK && view &&
+        view->GetScreenExt(&area)==S_OK && area.right>area.left && area.bottom>area.top &&
+        view->GetTextExt(cookie,caret.Get(),&box,&clipped)==S_OK && !clipped && box.bottom>box.top) {
+        if (page) {
+            lines = pageRows(area, box);
+            visible = visibleSpan(view.Get(), cookie, area, box);
+        } else {
+            const LONG height=box.bottom-box.top;
+            POINT pt{box.left, box.top+height/2};
+            if (edge) pt.x = back ? area.left : area.right-1;
+            else pt.y += back ? -height : height;
+            ComPtr<ITfRange> hit;
+            RECT dest{};
+            LONG order=0;
+            // Accept only a point on the intended visible row. A clipped
+            // viewport edge cannot stand in for the next offscreen row.
+            if (PtInRect(&area,pt) &&
+                view->GetRangeFromPoint(cookie,&pt,GXFPF_NEAREST|GXFPF_ROUND_NEAREST,&hit)==S_OK && hit &&
+                hit->Collapse(cookie,TF_ANCHOR_START)==S_OK &&
+                hit->CompareStart(cookie,caret.Get(),TF_ANCHOR_START,&order)==S_OK &&
+                ((edge && !order) || (back ? order<0 : order>0)) &&
+                view->GetTextExt(cookie,hit.Get(),&dest,&clipped)==S_OK && !clipped &&
+                dest.top<=pt.y && pt.y<dest.bottom &&
+                (edge || (back ? dest.bottom<=box.top : dest.top>=box.bottom))) {
+                caret=std::move(hit);
+                return S_OK;
+            }
+        }
     }
-    LONG target = (std::min)(start+column,end);
-    if (target>0 && target<size && IS_LOW_SURROGATE(buf[target]) && IS_HIGH_SURROGATE(buf[target-1])) --target;
+
+    // Text-only geometry for offscreen positions or views with no reliable
+    // hit testing. Work in UTF-16 offsets, but preserve a scalar column.
+    constexpr LONG limit=16384;
+    ComPtr<ITfRange> span;
+    if (caret->Clone(&span)!=S_OK || !span) return E_FAIL;
+    LONG left=0, right=0;
+    if (span->ShiftStart(cookie,-limit,&left,nullptr)!=S_OK || left>0 || left < -limit ||
+        span->ShiftEnd(cookie,limit,&right,nullptr)!=S_OK || right<0 || right>limit) return E_FAIL;
+    const LONG at=-left, size=right-left;
+    if (!size) return S_OK;
+    std::wstring buf;
+    try { buf.resize(size); } catch (...) { return E_OUTOFMEMORY; }
+    ULONG count=0;
+    if (span->GetText(cookie,0,buf.data(),size,&count)!=S_OK || count!=ULONG(size)) return E_FAIL;
+    auto newline=[&](LONG i){return buf[i]==L'\r' || buf[i]==L'\n';};
+    auto advance=[&](LONG i,LONG stop){
+        return i+((i+1<stop && IS_HIGH_SURROGATE(buf[i]) && IS_LOW_SURROGATE(buf[i+1])) ? 2 : 1);
+    };
+    LONG start=at,end=at;
+    while (start && !newline(start-1)) --start;
+    while (end<size && !newline(end)) ++end;
+    LONG target=back?start:end;
+    if (!edge) {
+        target=at;
+        LONG column=0;
+        for (LONG i=start;i<at;i=advance(i,at)) ++column;
+        for (LONG n=0;n<lines;++n) {
+            if (back) {
+                if (!start) {
+                    if (!page || left==-limit) break;
+                    target=0; break;
+                }
+                end=start-1;
+                if (end && buf[end]==L'\n' && buf[end-1]==L'\r') --end;
+                start=end;
+                while (start && !newline(start-1)) --start;
+                if (!start && left==-limit) break;
+            } else {
+                if (end==size) {
+                    if (page && right<limit) target=size;
+                    break;
+                }
+                start=end+1;
+                if (start<size && buf[end]==L'\r' && buf[start]==L'\n') ++start;
+                end=start;
+                while (end<size && !newline(end)) ++end;
+            }
+            target=start;
+            for (LONG i=0; i<column && target<end; ++i) target=advance(target,end);
+        }
+    }
+    if (page && visible>0 && std::abs(target-at)>visible) {
+        // Use the visible character span only when a logical row would
+        // skip past the measured page (soft wrapping).
+        const LONG candidate=at+(back?-visible:visible);
+        const LONG lo=(std::min)(candidate,at), hi=(std::max)(candidate,at);
+        LONG breaks=0;
+        for (LONG i=lo;i<hi;++i)
+            if (buf[i]==L'\r' || (buf[i]==L'\n' && (!i || buf[i-1]!=L'\r'))) ++breaks;
+        if (breaks<lines) target=candidate;
+    }
+    if (target>0 && target<size && ((IS_LOW_SURROGATE(buf[target]) && IS_HIGH_SURROGATE(buf[target-1])) ||
+        (buf[target]==L'\n' && buf[target-1]==L'\r'))) target += back ? -1 : 1;
+    // Never mistake a capped read for a document boundary.
+    if (target==at || (!target && left==-limit) || (target==size && right==limit)) return S_OK;
     LONG moved=0;
-    hr = up ? caret->ShiftStart(cookie,target-at,&moved,nullptr) : caret->ShiftEnd(cookie,target-at,&moved,nullptr);
+    HRESULT hr = target<at ? caret->ShiftStart(cookie,target-at,&moved,nullptr)
+                           : caret->ShiftEnd(cookie,target-at,&moved,nullptr);
     if (hr!=S_OK || moved!=target-at) return E_FAIL;
-    return caret->Collapse(cookie,up ? TF_ANCHOR_START : TF_ANCHOR_END);
+    return caret->Collapse(cookie,target<at ? TF_ANCHOR_START : TF_ANCHOR_END);
 }
 
 class Edit final : public ITfEditSession {
@@ -434,9 +543,9 @@ private:
                 return hr;
             } catch (...) {return E_OUTOFMEMORY;}
         }
-        if (key_=="LineUp" || key_=="LineDown") {
+        if (lineNavigation(key_)) {
             if (collapse(range.Get(),selection.style.ase==TF_AE_START?TF_ANCHOR_START:TF_ANCHOR_END)!=S_OK) return E_FAIL;
-            if (moveLine(range.Get(),cookie,key_=="LineUp")!=S_OK) return E_FAIL;
+            if (navigateRows(context,range,cookie,key_)!=S_OK) return E_FAIL;
             return select(range.Get(),TF_AE_NONE);
         }
         if (key_ == "SelectAll") {
@@ -736,7 +845,7 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         if (!text.empty()) { require(!extend); content = wide(text); }
         else {
             require(key == "Enter" || key == "Tab" || key == "Backspace" || key == "Delete" || key == "ArrowLeft" || key == "ArrowRight" || key == "Home" || key == "End" || key == "SelectAll" ||
-                key=="LineUp" || key=="LineDown" || !pairMarks(key).empty());
+                lineNavigation(key) || !pairMarks(key).empty());
             require(!extend || key == "ArrowLeft" || key == "ArrowRight" || key == "Home" || key == "End");
             if (key == "Enter") content = L"\r\n";
             if (key == "Tab") content = L"\t";

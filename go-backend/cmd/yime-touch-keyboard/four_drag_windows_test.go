@@ -5,6 +5,7 @@ package main
 import (
 	"math"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -119,5 +120,39 @@ func TestFourDragStatus(t *testing.T) {
 	a.showKeyboard()
 	if bounds().T != work.T || !a.host.blocked {
 		t.Fatal("tray restore lost placement or cleared review")
+	}
+	y = f.bandHeight() / 2
+	tap := func(id uint32, x int32) { a.down(id, x, y); a.up(id, x+1, y) }
+	tap(0, 30)
+	if bounds().T != work.T {
+		t.Fatal("single tap moved window")
+	}
+	f.lastTap.at = f.lastTap.at.Add(-5 * time.Second)
+	tap(0, 30)
+	tap(0, 110)
+	if bounds().T != work.T {
+		t.Fatal("expired or distant taps paired")
+	}
+	a.down(0, 110, y)
+	a.move(0, 110, y+42)
+	a.up(0, 110, y)
+	if bounds().T != work.T+42 {
+		t.Fatal("second press drag must not reset")
+	}
+	tap(0, 30)
+	tap(0, 30)
+	got := bounds()
+	if f.placement != nil || got != bottomCentered(work, got.R-got.L, got.B-got.T) {
+		t.Fatal("mouse double click", got)
+	}
+	a.down(2, 40, y)
+	a.up(2, 40, y-40)
+	if bounds().T != got.T-40 {
+		t.Fatal("drag failed")
+	}
+	tap(3, 50)
+	tap(4, 51)
+	if bounds() != got || !a.host.blocked || !a.preview.fault {
+		t.Fatal("double tap or review latch")
 	}
 }

@@ -101,6 +101,7 @@ func (v *nativeCNView) cancel() {
 	if v.four != nil {
 		v.four.closing = 0
 		v.four.drag = nil
+		v.four.lastTap = fourTap{}
 	}
 	v.contacts = make(map[uint32]*nativeCNContact)
 	v.latched = make(map[string]bool)
@@ -179,14 +180,17 @@ func (a *ui) nativeDown(id uint32, x, y int32) {
 	}
 	if f := v.four; f != nil {
 		if f.drag != nil {
+			f.lastTap = fourTap{}
+			f.drag.moved = true
 			return
 		}
 		if y >= 0 && y < f.bandHeight() {
 			if len(v.contacts) == 0 && a.h != 0 {
-				f.drag = &fourDrag{id: id, anchor: point{x, y}, work: currentMonitor(a.h).Work}
+				f.drag = &fourDrag{id: id, anchor: point{x, y}, work: currentMonitor(a.h).Work, started: time.Now()}
 			}
 			return
 		}
+		f.lastTap = fourTap{}
 	}
 	g := &nativeCNContact{key: -1, candidate: -1, x: x, y: y, stamp: a.preview.stamp(), generation: a.cancelGeneration}
 	if a.host != nil {
@@ -275,7 +279,9 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 	if f := a.nativeCN.four; f != nil && f.drag != nil {
 		if f.drag.id == id {
 			f.moveWindow(a.h, x, y)
-			f.drag = nil
+			if f.drag != nil {
+				f.finishBand(a.h, time.Now())
+			}
 		}
 		return
 	}

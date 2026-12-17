@@ -97,39 +97,44 @@ func (a *ui) fourAction(action nativeCNAction) (bool, error) {
 			return true, nil
 		}
 		return false, nil
-	case "pageUp", "pageDown":
+	case "pageUp", "pageDown", "home", "end", "rowUp", "rowDown", "arrowLeft", "arrowRight":
 		if raw {
-			return false, nil
-		}
-		if installed {
-			key := "Home"
-			if action.Value == "pageDown" {
-				key = "End"
+			if action.Value == "pageUp" || action.Value == "pageDown" {
+				return false, nil // candidate pages
 			}
-			return true, p.navigate(key, false, p.stamp())
-		}
-		f.closing = 0
-		if action.Value == "pageUp" {
-			e.edit("Home", false)
-		} else {
-			e.edit("End", false)
-		}
-		return true, nil
-	case "rowUp", "rowDown":
-		if raw {
 			return true, fmt.Errorf("请先确认或取消组码")
 		}
+		f.closing = 0
+		key := map[string]string{"pageUp": "PageUp", "pageDown": "PageDown", "home": "LineStart", "end": "LineEnd",
+			"rowUp": "LineUp", "rowDown": "LineDown", "arrowLeft": "ArrowLeft", "arrowRight": "ArrowRight"}[action.Value]
 		if installed {
-			key := "LineUp"
-			if action.Value == "rowDown" {
-				key = "LineDown"
-			}
 			return true, p.emitEdit(tk.Output{Key: key})
 		}
-		f.closing = 0
-		moveRow(e, action.Value == "rowUp")
+		switch key {
+		case "LineStart", "LineEnd":
+			if key == "LineStart" {
+				for e.cursor > 0 && e.text[e.cursor-1] != '\n' {
+					e.cursor--
+				}
+			} else {
+				for e.cursor < len(e.text) && e.text[e.cursor] != '\n' {
+					e.cursor++
+				}
+			}
+			e.anchor = e.cursor
+		case "LineUp", "LineDown", "PageUp", "PageDown":
+			lines := 1
+			if key == "PageUp" || key == "PageDown" {
+				lines = 10
+			}
+			for i := 0; i < lines; i++ {
+				moveRow(e, key == "LineUp" || key == "PageUp")
+			}
+		default:
+			e.edit(key, false)
+		}
 		return true, nil
-	case "arrowLeft", "arrowRight", "home", "end", "delete", "tab":
+	case "delete", "tab":
 		if raw {
 			return true, fmt.Errorf("请先确认或取消组码")
 		}

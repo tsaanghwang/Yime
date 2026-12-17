@@ -39,13 +39,26 @@ func TestFourInstalledActions(t *testing.T) {
 		t.Fatalf("%q %q %s", s.texts, s.keys, a.touchMessage)
 	}
 	tap("英文")
+	for _, lang := range []string{"中文", "英文"} {
+		before := s.edits
+		for _, label := range []string{"⇤", "←", "↑", "↓", "→", "⇥", "Page Up", "Page Down"} {
+			tap(label)
+		}
+		if s.edits != before+8 || fmt.Sprint(s.keys[before:]) != "[LineStart ArrowLeft LineUp LineDown ArrowRight LineEnd PageUp PageDown]" {
+			t.Fatalf("navigation %s: %v", lang, s.keys[before:])
+		}
+		tap(lang)
+	}
 	tap("N09")
-	if s.edits != 7 || a.preview.snapshot.State.RawInput == "" {
+	tap("Page Down")
+	tap("Page Up")
+	tap("⇤")
+	if s.edits != 23 || a.preview.snapshot.State.RawInput == "" {
 		t.Fatal("raw codes must not go to host")
 	}
 	a.autoFocusChanged()
 	tap("strip.b")
-	if s.edits != 7 || a.preview.snapshot.State.RawInput != "" {
+	if s.edits != 23 || a.preview.snapshot.State.RawInput != "" {
 		t.Fatal("focus loss did not revoke composition")
 	}
 }

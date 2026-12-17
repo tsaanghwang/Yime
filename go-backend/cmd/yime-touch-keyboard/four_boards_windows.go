@@ -32,6 +32,7 @@ type fourBoards struct {
 	narrow, enlarged bool
 	closing          rune
 	drag             *fourDrag
+	lastTap          fourTap
 	placement        *point // horizontal centre and top, for this session only
 }
 type capInfo struct {

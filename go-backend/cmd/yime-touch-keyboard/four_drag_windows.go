@@ -4,13 +4,48 @@ package main
 
 import (
 	"math"
+	"time"
 	"unsafe"
 )
 
 type fourDrag struct {
-	id     uint32
-	anchor point
-	work   rect
+	id      uint32
+	anchor  point
+	work    rect
+	started time.Time
+	moved   bool
+}
+
+type fourTap struct {
+	at    time.Time
+	where point
+	mouse bool
+}
+
+// Recognize the pair on release, so the second press can still become a
+// drag. Touch IDs can change between taps. Never pair a mouse and a finger.
+func (f *fourBoards) finishBand(hwnd uintptr, now time.Time) {
+	d, first := f.drag, f.lastTap
+	f.drag, f.lastTap = nil, fourTap{}
+	ms, _, _ := U("GetDoubleClickTime").Call()
+	limit := time.Duration(ms) * time.Millisecond
+	if d.moved || now.Sub(d.started) > limit {
+		return
+	}
+	radius := math.Max(5, f.unitY*.22)
+	if first.at.IsZero() || first.mouse != (d.id == 0) || d.started.Sub(first.at) > limit ||
+		math.Hypot(float64(first.where.X-d.anchor.X), float64(first.where.Y-d.anchor.Y)) > radius {
+		f.lastTap = fourTap{d.started, d.anchor, d.id == 0}
+		return
+	}
+	var r rect
+	if ok, _, _ := U("GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&r))); ok == 0 {
+		return
+	}
+	to := bottomCentered(currentMonitor(hwnd).Work, r.R-r.L, r.B-r.T)
+	if ok, _, _ := U("SetWindowPos").Call(hwnd, 0, uintptr(to.L), uintptr(to.T), 0, 0, 0x0015); ok != 0 {
+		f.placement = nil
+	}
 }
 
 func (f *fourBoards) bandHeight() int32 {
@@ -30,6 +65,13 @@ func (f *fourBoards) position(work rect, w, h int32) rect {
 func (f *fourBoards) moveWindow(hwnd uintptr, x, y int32) {
 	d := f.drag
 	dx, dy := x-d.anchor.X, y-d.anchor.Y
+	if !d.moved {
+		if math.Hypot(float64(dx), float64(dy)) < math.Max(3, f.unitY*.06) {
+			return
+		}
+		d.moved = true
+		f.lastTap = fourTap{}
+	}
 	if dx == 0 && dy == 0 {
 		return
 	}
