@@ -949,6 +949,11 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 	case wmTouch:
 		a.touch(w, l)
 		return 0
+	case 0x020A: // WM_MOUSEWHEEL coordinates are screen relative.
+		pt := point{int32(int16(l & 0xffff)), int32(int16(l >> 16))}
+		if ok, _, _ := U("ScreenToClient").Call(h, uintptr(unsafe.Pointer(&pt))); ok != 0 && a.gridWheel(int(int16(w>>16)), pt.X, pt.Y) {
+			return 0
+		}
 	case 0x0246: // WM_POINTERDOWN: reset before DefWindowProc promotes a new pen contact.
 		var kind uint32
 		if ok, _, _ := U("GetPointerType").Call(w&0xffff, uintptr(unsafe.Pointer(&kind))); ok != 0 && kind == 3 && len(a.previewTouches) == 0 && len(a.owners) == 0 {

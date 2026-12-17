@@ -17,6 +17,9 @@ import (
 // Explicit small fixtures exercise the real engine. They are never shipped as
 // dictionaries or represented as canonical pronunciation/complete-corpus data.
 func previewFixture(t *testing.T) *preview {
+	return previewWithRows(t, "")
+}
+func previewWithRows(t *testing.T, extra string) *preview {
 	t.Helper()
 	dir := t.TempDir()
 	source := filepath.Join(dir, "fixture.dict.yaml")
@@ -25,6 +28,7 @@ func previewFixture(t *testing.T) *preview {
 	for i := 0; i < 15; i++ {
 		fmt.Fprintf(&data, "测试%d\tp\t%d\n", i, 100-i)
 	}
+	data.WriteString(extra)
 	if err := os.WriteFile(source, []byte(data.String()), 0600); err != nil {
 		t.Fatal(err)
 	}

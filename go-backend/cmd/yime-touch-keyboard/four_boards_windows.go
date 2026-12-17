@@ -25,6 +25,9 @@ const enExtras = "‘’“”–—…·•、，。×÷±≈≠≤≥°"
 const previewBand = .5
 
 type fourBoards struct {
+	grid             *candidateGrid
+	stripStamp       previewStamp
+	stripStart       int
 	pages            [3][2][]nativeCNKey
 	mode, lang       int
 	unitX, unitY     float64

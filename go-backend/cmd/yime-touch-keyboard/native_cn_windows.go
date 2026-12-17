@@ -32,6 +32,9 @@ type nativeCNContract struct {
 	LockKeyTransitions map[string]map[string]string
 }
 type nativeCNContact struct {
+	grid           *candidateGrid
+	startRow       float64
+	toggle         bool
 	delay          time.Duration
 	moved          bool
 	key, candidate int
@@ -99,6 +102,8 @@ func newNativeCNView(root, layoutID string) (*nativeCNView, error) {
 
 func (v *nativeCNView) cancel() {
 	if v.four != nil {
+		v.four.grid = nil
+		v.four.stripStart = 0
 		v.four.closing = 0
 		v.four.drag = nil
 		v.four.lastTap = fourTap{}
@@ -154,8 +159,12 @@ func (a *ui) nativeKeyBox(k nativeCNKey) rect {
 }
 func (a *ui) nativeCandidateBox(i, count int) rect {
 	if f := a.nativeCN.four; f != nil && f.mode != wide56 {
-		w := 8. / float64(max(count, 1))
-		return f.box(1+float64(i)*w, 0, w, 1)
+		start, end := a.compactRange()
+		if i < start || i >= end {
+			return rect{}
+		}
+		w := 6.4 / float64(end-start)
+		return f.box(1.8+float64(i-start)*w, 0, w, 1)
 	}
 	if a.nativeCN.expanded {
 		return a.nativeBox(1.5+float64(i%3)*5, float64(i/3)*nativeCandidateExpandedU, 5, nativeCandidateExpandedU)
@@ -196,7 +205,24 @@ func (a *ui) nativeDown(id uint32, x, y int32) {
 	if a.host != nil {
 		g.delivery = a.host.ticket()
 	}
-	if a.preview.candidatesEnabled() {
+	if v.four != nil {
+		if a.gridDown(g, x, y) {
+			if len(v.contacts) == 0 {
+				v.contacts[id] = g
+				a.invalidate()
+			}
+			return
+		}
+		for _, other := range v.contacts {
+			if other.grid != nil || other.toggle {
+				return
+			}
+		}
+		if v.four.grid != nil && inside(v.four.candidateStrip(), x, y) {
+			return
+		}
+	}
+	if a.preview.candidatesEnabled() && (v.four == nil || v.four.grid == nil) {
 		n := len(a.preview.snapshot.State.Candidates)
 		for i := 0; i < n; i++ {
 			box := a.nativeCandidateBox(i, n)
@@ -260,6 +286,16 @@ func (a *ui) nativeMove(id uint32, x, y int32) {
 		return
 	}
 	if g := a.nativeCN.contacts[id]; g != nil {
+		if g.grid != nil {
+			a.gridMove(g, x, y)
+			return
+		}
+		if g.toggle {
+			if !inside(g.area, x, y) || math.Hypot(float64(x-g.x), float64(y-g.y)) > 7 {
+				g.left = true
+			}
+			return
+		}
 		if g.popupReady() {
 			a.invalidate()
 			return
@@ -311,6 +347,18 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 		a.traceUI("stale")
 		return
 	}
+	if g.toggle {
+		if !g.left {
+			a.nativeFeedback(a.toggleGrid(), true)
+		}
+		return
+	}
+	if g.grid != nil && (g.left || g.candidate < 0 || a.currentGrid() != g.grid) {
+		if g.moved && a.currentGrid() == g.grid {
+			g.grid.offset = math.Round(g.grid.offset)
+		}
+		return
+	}
 	if a.host != nil && (g.key < 0 || !a.nativeWindowControl(v.spec.Keys[g.key])) {
 		a.hostBusy = true
 		defer func() { a.hostBusy = false }()
@@ -320,14 +368,16 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 		}
 	}
 	if g.candidate >= 0 {
-		if !g.left {
+		if g.grid != nil {
+			a.nativeFeedback(a.chooseGrid(g.grid, g.candidate), true)
+		} else if !g.left {
 			a.nativeFeedback(a.preview.selectCandidate(a.preview.candidate(g.candidate)), true)
 		} else if math.Abs(float64(x-g.x)) > 7 {
 			delta := 1
 			if x > g.x {
 				delta = -1
 			}
-			a.nativeError(a.preview.page(delta))
+			a.nativeError(a.swipeCandidates(delta))
 		}
 		return
 	}

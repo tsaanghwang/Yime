@@ -93,13 +93,27 @@ func (a *ui) fourAction(action nativeCNAction) (bool, error) {
 			f.enlarged = !f.enlarged
 		}
 	case "candidateToggle":
-		if len(p.snapshot.State.Candidates) == 0 {
-			return true, nil
+		return true, a.toggleGrid()
+	case "space", "enter":
+		if b := a.currentGrid(); b != nil {
+			return true, a.chooseGrid(b, b.first())
+		}
+		if f.mode != wide56 && p.candidatesEnabled() {
+			if start, _ := a.compactRange(); start > 0 {
+				return true, p.selectCandidate(p.candidate(start))
+			}
 		}
 		return false, nil
 	case "pageUp", "pageDown", "home", "end", "rowUp", "rowDown", "arrowLeft", "arrowRight":
 		if raw {
 			if action.Value == "pageUp" || action.Value == "pageDown" {
+				if b := a.currentGrid(); b != nil {
+					rows := b.rows
+					if action.Value == "pageUp" {
+						rows = -rows
+					}
+					return true, a.scrollGrid(rows)
+				}
 				return false, nil // candidate pages
 			}
 			return true, fmt.Errorf("请先确认或取消组码")

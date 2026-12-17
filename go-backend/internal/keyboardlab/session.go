@@ -76,6 +76,8 @@ func NewService(layoutID string, factory func(string) (engineapi.Engine, error))
 type labSession struct {
 	mu                sync.Mutex
 	id                string
+	mode              string
+	browser           *keyboardEngine
 	engine            *keyboardEngine
 	revision          uint64
 	state             engineapi.State
@@ -145,7 +147,7 @@ func (a *Service) Open(mode, layoutID string) Reply {
 		return errorReply(http.StatusInternalServerError, "engine session could not be created")
 	}
 	adapter := &keyboardEngine{base: engine}
-	session := &labSession{id: randomID(), engine: adapter, state: adapter.Reset().State, cached: make(map[string]cachedResponse), lastUsed: time.Now()}
+	session := &labSession{id: randomID(), mode: mode, engine: adapter, state: adapter.Reset().State, cached: make(map[string]cachedResponse), lastUsed: time.Now()}
 	a.sessions[session.id] = session
 	return jsonReply(http.StatusOK, response{OK: true, SessionID: session.id, State: session.state, Modes: adapter.Modes()})
 }
@@ -196,6 +198,7 @@ func (a *Service) Dispatch(request Event) Reply {
 			status, result.Error = http.StatusBadRequest, err.Error()
 		} else {
 			session.revision++
+			session.browser = nil
 			session.state = applied.State
 			result = session.snapshot(true, applied.Commit)
 		}
