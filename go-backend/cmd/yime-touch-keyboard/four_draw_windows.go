@@ -18,8 +18,16 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 	shift, _ := v.modifiers()
 	high := v.layer(shift, false) == "topLeft"
 	state := p.snapshot.State
-	header := rect{0, 0, r.R, int32(previewBand * f.unitY)}
+	header := rect{0, 0, r.R, f.bandHeight()}
 	fill(dc, header, nativeBGR(0x1c282b))
+	// Leave the entire band draggable, including status text and board name.
+	dot := max(int32(2), header.B/14)
+	for row := int32(-1); row <= 1; row++ {
+		for col := int32(0); col < 2; col++ {
+			x, y := header.R-header.B*3/5+col*dot*2, (header.B-dot)/2+row*dot*2
+			fill(dc, rect{x, y, x+dot, y+dot}, nativeBGR(0x8fb0ad))
+		}
+	}
 	tag := header
 	tag.R = int32(3 * f.unitX)
 	name := []string{"中文盘 13", "英文盘 14A"}[f.lang]
@@ -31,7 +39,7 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 	}
 	nativeDrawCaption(dc, name, tag, 0x8ae6cd, fonts.control, fonts.top)
 	tag.L = tag.R
-	tag.R = header.R
+	tag.R = header.R - header.B
 	msg := p.editor.displaySpan(max(5, int(float64(tag.R-tag.L)/unit*1.55)))
 	if len(p.editor.text) == 0 && state.RawInput == "" {
 		msg = "在这里试按"

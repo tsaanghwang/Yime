@@ -789,7 +789,9 @@ func (a *ui) resize() bool {
 	current := rect{}
 	U("GetWindowRect").Call(a.h, uintptr(unsafe.Pointer(&current)))
 	position := centeredResize(current, m.Work, int32(w), int32(h))
-	if a.fitScreen || a.nativeCN != nil && a.nativeCN.four != nil {
+	if a.nativeCN != nil && a.nativeCN.four != nil {
+		position = a.nativeCN.four.position(m.Work, int32(w), int32(h))
+	} else if a.fitScreen {
 		position = bottomCentered(m.Work, int32(w), int32(h))
 	}
 	oldTop := a.top

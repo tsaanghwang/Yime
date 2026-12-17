@@ -100,6 +100,7 @@ func newNativeCNView(root, layoutID string) (*nativeCNView, error) {
 func (v *nativeCNView) cancel() {
 	if v.four != nil {
 		v.four.closing = 0
+		v.four.drag = nil
 	}
 	v.contacts = make(map[uint32]*nativeCNContact)
 	v.latched = make(map[string]bool)
@@ -176,6 +177,17 @@ func (a *ui) nativeDown(id uint32, x, y int32) {
 	if a.hostBusy || a.autoMinimized || v.contacts[id] != nil {
 		return
 	}
+	if f := v.four; f != nil {
+		if f.drag != nil {
+			return
+		}
+		if y >= 0 && y < f.bandHeight() {
+			if len(v.contacts) == 0 && a.h != 0 {
+				f.drag = &fourDrag{id: id, anchor: point{x, y}, work: currentMonitor(a.h).Work}
+			}
+			return
+		}
+	}
 	g := &nativeCNContact{key: -1, candidate: -1, x: x, y: y, stamp: a.preview.stamp(), generation: a.cancelGeneration}
 	if a.host != nil {
 		g.delivery = a.host.ticket()
@@ -237,6 +249,12 @@ func (a *ui) nativeDown(id uint32, x, y int32) {
 	}
 }
 func (a *ui) nativeMove(id uint32, x, y int32) {
+	if f := a.nativeCN.four; f != nil && f.drag != nil {
+		if f.drag.id == id {
+			f.moveWindow(a.h, x, y)
+		}
+		return
+	}
 	if g := a.nativeCN.contacts[id]; g != nil {
 		if g.popupReady() {
 			a.invalidate()
@@ -254,6 +272,13 @@ func (a *ui) nativeMove(id uint32, x, y int32) {
 	}
 }
 func (a *ui) nativeUp(id uint32, x, y int32) {
+	if f := a.nativeCN.four; f != nil && f.drag != nil {
+		if f.drag.id == id {
+			f.moveWindow(a.h, x, y)
+			f.drag = nil
+		}
+		return
+	}
 	if a.hostBusy {
 		a.traceUI("busy")
 		return

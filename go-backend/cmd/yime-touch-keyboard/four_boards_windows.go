@@ -22,7 +22,7 @@ const (
 )
 const fourDelay = 460 * time.Millisecond
 const enExtras = "‘’“”–—…·•、，。×÷±≈≠≤≥°"
-const previewBand = .68
+const previewBand = .5
 
 type fourBoards struct {
 	pages            [3][2][]nativeCNKey
@@ -31,6 +31,8 @@ type fourBoards struct {
 	height           int
 	narrow, enlarged bool
 	closing          rune
+	drag             *fourDrag
+	placement        *point // horizontal centre and top, for this session only
 }
 type capInfo struct {
 	up, down   nativeCNAction
