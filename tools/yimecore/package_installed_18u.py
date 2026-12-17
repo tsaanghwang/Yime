@@ -139,7 +139,7 @@ def build(repo, native, go, data, work, signature_file, source_commit, runner=su
     zip_name = ZIP_NAME if frontend is None else FRONTEND_ZIP_NAME
     four = frontend is not None and architecture == 'x64' and (Path(frontend) / 'go-backend/cmd/yime-touch-keyboard/fourboards/popup.json').is_file()
     if four:
-        version = '0.1.0-18u-test.15'
+        version = '0.1.0-18u-test.16'
         zip_name = 'YimeCore-18u-' + version + '-windows-amd64.zip'
     if architecture == 'arm64':
         version = ARM64_FRONTEND_VERSION

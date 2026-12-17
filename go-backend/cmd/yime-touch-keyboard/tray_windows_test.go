@@ -160,6 +160,7 @@ func TestTrayCloseAndRestore(t *testing.T) {
 	for _, route := range []string{"native", "touch", "WM_CLOSE", "hotkey"} {
 		t.Run(route, func(t *testing.T) {
 			a, ops := trayFixture(t, route == "native")
+			a.followTrayProfile(time.Now(), trayActivation{1, 7, 3, 4}, true)
 			old := a.host.ticket()
 			a.preview.fault = true
 			a.host.blocked = true
@@ -183,7 +184,7 @@ func TestTrayCloseAndRestore(t *testing.T) {
 			}
 			windowProc(a.h, 5, 0, 0)
 			windowProc(a.h, a.tray.created, 0, 0)
-			a.followTrayProfile(time.Now(), true, true)
+			a.followTrayProfile(time.Now(), trayActivation{1, 7, 3, 4}, true)
 			assertTrayVisibility(t, a, trayUserHidden)
 			if n := len(*ops); n < 5 || (*ops)[n-2] != nimAdd || (*ops)[n-1] != nimSetVersion {
 				t.Fatal(*ops)
@@ -208,22 +209,55 @@ func TestTrayCloseAndRestore(t *testing.T) {
 func TestTrayProfileTransitions(t *testing.T) {
 	a, _ := trayFixture(t, false)
 	now := time.Now()
-	a.followTrayProfile(now, false, true)
-	a.followTrayProfile(now.Add(time.Second), false, true)
+	a.followTrayProfile(now, trayActivation{}, true)
+	a.followTrayProfile(now.Add(time.Second), trayActivation{}, true)
 	assertTrayVisibility(t, a, trayVisible)
-	a.followTrayProfile(now, true, true)
-	a.followTrayProfile(now, false, true)
-	a.followTrayProfile(now.Add(300*time.Millisecond), false, true)
+	a.followTrayProfile(now, trayActivation{1, 7, 3, 4}, true)
+	a.followTrayProfile(now, trayActivation{}, true)
+	a.followTrayProfile(now.Add(300*time.Millisecond), trayActivation{}, true)
 	assertTrayVisibility(t, a, trayVisible)
-	a.followTrayProfile(now.Add(400*time.Millisecond), false, false)
-	a.followTrayProfile(now.Add(time.Second), false, true)
+	a.followTrayProfile(now.Add(400*time.Millisecond), trayActivation{}, false)
+	a.followTrayProfile(now.Add(time.Second), trayActivation{}, true)
 	assertTrayVisibility(t, a, trayVisible)
-	a.followTrayProfile(now.Add(2*time.Second), false, true)
+	a.followTrayProfile(now.Add(2*time.Second), trayActivation{}, true)
 	assertTrayVisibility(t, a, trayProfileHidden)
-	a.followTrayProfile(now.Add(3*time.Second), true, true)
+	a.followTrayProfile(now.Add(3*time.Second), trayActivation{1, 7, 3, 4}, true)
 	assertTrayVisibility(t, a, trayVisible)
 	if a.tsf != nil || !a.preview.fault {
 		t.Fatal("display hint authorized edits")
+	}
+}
+
+func TestTrayManualHideExpiresOnReactivation(t *testing.T) {
+	a, _ := trayFixture(t, false)
+	now := time.Now()
+	visit := trayActivation{1, 7, 3, 4}
+	a.followTrayProfile(now, visit, true)
+	old := a.host.ticket()
+	a.closeKeyboard()
+	a.followTrayProfile(now, trayActivation{}, true)
+	a.followTrayProfile(now.Add(200*time.Millisecond), trayActivation{}, false)
+	a.followTrayProfile(now.Add(time.Second), visit, true)
+	assertTrayVisibility(t, a, trayUserHidden)
+	a.followTrayProfile(now.Add(2*time.Second), trayActivation{}, true)
+	a.followTrayProfile(now.Add(3*time.Second), trayActivation{}, true)
+	assertTrayVisibility(t, a, trayProfileHidden)
+	a.followTrayProfile(now.Add(4*time.Second), visit, true)
+	assertTrayVisibility(t, a, trayVisible)
+	for _, next := range []trayActivation{
+		{1, 8, 3, 4}, // fast profile switch on same thread
+		{2, 8, 3, 4}, // new top-level window on same thread
+		{2, 8, 5, 6}, // handles reused after host restart
+	} {
+		a.closeKeyboard()
+		a.followTrayProfile(now, visit, true)
+		assertTrayVisibility(t, a, trayUserHidden)
+		a.followTrayProfile(now, next, true)
+		assertTrayVisibility(t, a, trayVisible)
+		visit = next
+	}
+	if a.host.valid(old) || a.tsf != nil || !a.preview.fault {
+		t.Fatal("reopening must require a new binding")
 	}
 }
 
@@ -274,10 +308,14 @@ func TestTrayForegroundThreadHint(t *testing.T) {
 	defer U("RemovePropW").Call(h, uintptr(unsafe.Pointer(prop)))
 	for _, v := range []uintptr{1, 2, 1} {
 		U("SetPropW").Call(h, uintptr(unsafe.Pointer(prop)), v)
-		if on, known := trayProfileHint(me); !known || on != (v == 1) {
-			t.Fatalf("focus=%d selected=%t known=%t", v, on, known)
+		want := trayActivation{}
+		if v == 1 {
+			want = trayActivation{me.Window, h, me.Process, me.Thread}
 		}
-		if on, _ := trayProfileHint(hostTarget{Process: me.Process + 1, Thread: me.Thread}); on {
+		if on, known := trayProfileHint(me); !known || on != want {
+			t.Fatalf("focus=%d selected=%v known=%t", v, on, known)
+		}
+		if on, _ := trayProfileHint(hostTarget{Process: me.Process + 1, Thread: me.Thread}); on.endpoint != 0 {
 			t.Fatal("accepted unrelated owner")
 		}
 	}

@@ -49,8 +49,8 @@ const (
 	trayProfileHidden
 )
 
-// Owned only by the window thread. An explicit hide always wins over profile
-// changes. No tray message may acknowledge an uncertain edit or restore a lease.
+// Owned only by the window thread. An explicit hide lasts for the current
+// activation. No tray message may acknowledge an uncertain edit or restore a lease.
 type keyboardTray struct {
 	preview56                  bool
 	icon, reopen               uintptr
@@ -59,6 +59,7 @@ type keyboardTray struct {
 	visibility                 trayVisibility
 	lastPaneSignal             uintptr
 	following                  bool
+	lastActive                 trayActivation
 	awaySince, retryAfter      time.Time
 	notify                     func(uintptr, *trayIconData) bool
 }
@@ -172,6 +173,7 @@ func (a *ui) hideKeyboard(reason trayVisibility) {
 		a.minimize()
 		return
 	}
+	t.awaySince = time.Time{}
 	if t.visibility != trayVisible {
 		if reason == trayUserHidden {
 			t.visibility = reason
