@@ -33,6 +33,30 @@ func TestBindReasonSurvivesWithoutReplayOrArbitraryText(t *testing.T) {
 	}
 }
 
+func TestVerifiedDeleteBoundary(t *testing.T) {
+	for _, key := range []string{"Delete", "Backspace", "End", ""} {
+		tr := &fakeTransport{}
+		c, err := Bind(tr, 42, 43)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr.mutate = func(r map[string]any) { r["outcome"] = "delete-boundary" }
+		text := ""
+		if key == "" {
+			text = "x"
+		}
+		err = c.Edit(text, key, false)
+		tr.mutate = nil
+		if key == "Delete" || key == "Backspace" {
+			if err != ErrDeleteBoundary || tr.closed || c.Edit("d", "", false) != nil || tr.calls != 3 {
+				t.Fatalf("%q: no-op should preserve session for next action: %v", key, err)
+			}
+		} else if err == nil || err == ErrDeleteBoundary || !tr.closed {
+			t.Fatalf("%q: invalid no-op receipt accepted", key)
+		}
+	}
+}
+
 func (f *fakeTransport) Close() error { f.closed = true; return nil }
 func (f *fakeTransport) Exchange(b []byte) ([]byte, error) {
 	f.calls++

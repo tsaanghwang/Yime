@@ -13,6 +13,10 @@ import (
 	"unicode/utf8"
 )
 
+// ErrDeleteBoundary confirms a no-op in the current TSF range. The host
+// may display additional text outside that range. The session remains valid.
+var ErrDeleteBoundary = errors.New("当前输入区未提供可删文字，未删除")
+
 type Transport interface {
 	Exchange([]byte) ([]byte, error)
 	Close() error
@@ -126,6 +130,11 @@ func (c *Client) call(operation string, fields map[string]any, outcome string, a
 	if operation != "bind" && (r.ActivationID != c.activationID || r.Generation != c.generation) {
 		stage = "identity-changed"
 		return fail(fmt.Errorf("TSF %s identity changed; session stopped, no replay", operation))
+	}
+	if operation == "edit" && (fields["key"] == "Backspace" || fields["key"] == "Delete") &&
+		r.OK && r.Outcome == "delete-boundary" && r.Reason == "" {
+		c.record(event, r.Outcome)
+		return ErrDeleteBoundary
 	}
 	if !r.OK || r.Outcome != outcome || r.Reason != "" {
 		stage = "unconfirmed"

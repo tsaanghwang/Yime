@@ -4,8 +4,34 @@ import (
 	"errors"
 	"fmt"
 	tk "github.com/tsaanghwang/Yime/go-backend/internal/touchkeyboard"
+	"github.com/tsaanghwang/Yime/go-backend/internal/tsffrontend"
 	"testing"
 )
+
+func TestDeleteBoundaryDoesNotBlockOrReplay(t *testing.T) {
+	current := hostTarget{1, 2, 3, 4}
+	g := &deliveryGate{current: func() hostTarget { return current }}
+	if err := g.bindAutomatic(current); err != nil {
+		t.Fatal(err)
+	}
+	ticket := g.ticket()
+	calls := 0
+	g.send = func(_ hostTarget, o tk.Output) error {
+		calls++
+		if o.Key == "Backspace" {
+			return tsffrontend.ErrDeleteBoundary
+		}
+		return nil
+	}
+	p := &preview{}
+	p.emit = func(id string, o tk.Output) error { return g.deliver(ticket, id, o) }
+	if err := p.emitEdit(tk.Output{Key: "Backspace"}); err != tsffrontend.ErrDeleteBoundary || p.fault || g.blocked {
+		t.Fatal(err)
+	}
+	if err := p.emitEdit(tk.Output{Text: "d"}); err != nil || calls != 2 {
+		t.Fatal(err, calls)
+	}
+}
 
 func TestDeliveryFocusRaceBeforeTransportDoesNotLatchUnknown(t *testing.T) {
 	current := hostTarget{1, 2, 3, 4}

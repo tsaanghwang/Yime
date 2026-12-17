@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	tk "github.com/tsaanghwang/Yime/go-backend/internal/touchkeyboard"
+	"github.com/tsaanghwang/Yime/go-backend/internal/tsffrontend"
 )
 
 // Only local checks completed before entering the edit transport may use this
@@ -79,6 +80,10 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 	// Consume before calling the OS. A failed/partial/unknown send is never replayed.
 	g.seen[id] = true
 	if err := g.send(t.target, o); err != nil {
+		if err == tsffrontend.ErrDeleteBoundary && (o.Key == "Backspace" || o.Key == "Delete") && o.Text == "" && g.valid(t) {
+			g.last = err.Error()
+			return err
+		}
 		var notSent hostEditNotSent
 		if errors.As(err, &notSent) {
 			g.invalidate("目标在提交前变化；未发送，旧动作已取消")

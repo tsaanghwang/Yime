@@ -65,7 +65,10 @@ func (a *ui) pollAutoFocus(now time.Time) {
 		f.suspended = false
 		f.lastAttempt = time.Time{}
 	}
-	if r, ok := f.take(); ok {
+	// A successful background status check grants no authority and
+	// changes no binding. Leave pending touches on the normal UI loop.
+	// Every release still validates focus and context before delivery.
+	if r, ok := f.take(); ok && (r.binding || r.err != nil) {
 		// Drain queued focus notifications before accepting a result. Nested
 		// timer callbacks are inert while hostBusy; stale results cannot rebind.
 		a.hostBusy = true

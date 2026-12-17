@@ -195,7 +195,7 @@ struct Lease {
     DWORD thread = GetCurrentThreadId();
     HWND window = nullptr;
     HWND focus = nullptr;
-    bool active = false, completed = false, attempted = false;
+    bool active = false, completed = false, attempted = false, deleteBoundary = false;
     HRESULT outcome = E_PENDING;
     mutable td::Recorder diagnostic;
     ForegroundIdentity (*foreground)() noexcept = foregroundIdentity;
@@ -348,6 +348,7 @@ public:
     STDMETHODIMP DoEditSession(TfEditCookie cookie) override {
         HRESULT hr = E_ABORT;
         auto* diagnostic = &lease_->diagnostic;
+        lease_->deleteBoundary = false;
         observe(diagnostic, {td::Stage::Callback});
         // This check is deliberately inside the actual edit callback.
         if (lease_->valid(diagnostic)) { lease_->attempted = true; hr = apply(cookie); }
@@ -464,7 +465,11 @@ private:
                     observe(diagnostic, {td::Stage::CompareBoundary, hr, true, 0, order});
                     if (FAILED(hr)) return hr;
                     if (hr != S_OK || order != 0) return E_UNEXPECTED;
-                    return lease_->valid(diagnostic) ? S_OK : E_ABORT;
+                    if (!lease_->valid(diagnostic)) return E_ABORT;
+                    // A TSF boundary can be inside the visible document.
+                    // Report the verified no-op separately from a deletion.
+                    lease_->deleteBoundary = true;
+                    return S_OK;
                 }
                 hr = key_ == "Backspace" ? range->ShiftStartToRange(cookie, edge.Get(), TF_ANCHOR_START)
                     : range->ShiftEndToRange(cookie, edge.Get(), TF_ANCHOR_END);
@@ -783,7 +788,8 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
                 if (!lease || !lease->completed) return;
                 const bool ok = lease->active && lease->outcome == S_OK;
                 closeAfterWrite = !ok;
-                reply(ok, ok ? "applied" : lease->attempted ? "unknown" : "failed"); return;
+                const char* success = lease->deleteBoundary ? "delete-boundary" : "applied";
+                reply(ok, ok ? success : lease->attempted ? "unknown" : "failed"); return;
             }
 #ifdef YIME_TOUCH_FRONTEND_MEMORY_TEST
             if (memoryOnly) return;

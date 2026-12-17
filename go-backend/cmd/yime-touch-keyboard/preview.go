@@ -7,6 +7,7 @@ import (
 	cm "github.com/tsaanghwang/Yime/go-backend/internal/asciicodemode"
 	"github.com/tsaanghwang/Yime/go-backend/internal/keyboardlab"
 	tk "github.com/tsaanghwang/Yime/go-backend/internal/touchkeyboard"
+	"github.com/tsaanghwang/Yime/go-backend/internal/tsffrontend"
 )
 
 type previewSessions interface {
@@ -322,7 +323,7 @@ func (p *preview) emitEdit(o tk.Output) error {
 	}
 	p.sequence++
 	err := p.emit(fmt.Sprintf("%s/edit-%d", p.snapshot.SessionID, p.sequence), o)
-	if err != nil {
+	if err != nil && err != tsffrontend.ErrDeleteBoundary {
 		p.fault = true
 	}
 	return err

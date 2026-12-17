@@ -293,7 +293,10 @@ void edits(){
     f.apply({},"End");f.apply({},"Backspace");f.apply({},"Backspace");check(f.m.text==L"A","backspace surrogate pair");
     f.apply(L"\xd83d\xde00" L"B");f.apply({},"Home");f.apply({},"ArrowRight");f.apply({},"Delete");check(f.m.text==L"AB","delete surrogate pair");
     f.apply({},"Home");f.apply({},"Backspace");check(f.m.text==L"AB","document start boundary");
+    check(f.lease->deleteBoundary,"start reports no deletion");
+    f.apply({},"ArrowRight");check(!f.lease->deleteBoundary,"boundary belongs only to one edit");
     f.apply({},"End");f.apply({},"Delete");check(f.m.text==L"AB","document end boundary");
+    check(f.lease->deleteBoundary,"end reports no deletion");
 }
 void selectionFailuresAndSelectedBackspace() {
     for(unsigned mode=0;mode<3;++mode) {
@@ -894,7 +897,8 @@ void dispatcherDeleteReadbackAndRecovery() {
     sequence.m.first=sequence.m.last=2;
     sequence.bind();
     for(uint64_t id=2;id<=5;++id) {
-        sequence.backspace();sequence.endpoint->tick();sequence.expect("applied",true,id);
+        sequence.backspace();sequence.endpoint->tick();
+        sequence.expect(id<=3?"applied":"delete-boundary",true,id);
         check(sequence.m.text.size()==(id==2?1U:0U),"repeated deletion stops at document start");
     }
     check(sequence.m.writeRanges.size()==2 && sequence.m.selections==2,
