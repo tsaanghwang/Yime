@@ -634,6 +634,33 @@ struct DispatcherFixture {
     void edit(){send("edit",{{"text","new"},{"key",""},{"extend",false}});}
     void backspace(){send("edit",{{"text",""},{"key","Backspace"},{"extend",false}});}
 };
+void singleParagraphEnter() {
+    const json enter{{"text",""},{"key","Enter"},{"extend",false}};
+    for (bool sync : {false,true}) {
+        DispatcherFixture f;f.context.synchronousEdit=sync;
+        f.m.text=L"甲旧乙";f.m.first=1;f.m.last=2;f.bind();
+        auto verify=[&](const wchar_t* expected,LONG caret,unsigned count) {
+            if (!sync) {
+                check(f.context.pending && f.m.writes==count-1 && f.endpoint->memoryResponse.is_null(),
+                    "pending paragraph edit must not write or acknowledge");
+                check(f.context.drain()==S_OK,"paragraph callback");
+            }
+            f.endpoint->tick();f.expect("applied",true,count+1);
+            check(f.m.text==expected && f.m.first==caret && f.m.last==caret &&
+                f.m.writes==count && f.context.inserts==count && f.m.selections==count &&
+                f.endpoint->identity.generation==f.boundGeneration,"one paragraph per Enter and exact caret");
+        };
+        f.send("edit",enter);verify(L"甲\r乙",2,1);
+        f.send("edit",enter);verify(L"甲\r\r乙",3,2);
+        f.send("edit",{{"text",u8"新"},{"key",""},{"extend",false}});verify(L"甲\r\r新乙",4,3);
+    }
+    DispatcherFixture failed;failed.bind();failed.context.setSelectionResult=E_FAIL;
+    failed.send("edit",enter);
+    check(failed.context.drain()==E_FAIL,"paragraph caret failure");
+    failed.endpoint->tick();failed.expect("unknown",false,2);
+    check(failed.m.text==L"\r" && failed.context.inserts==1 && failed.endpoint->closeAfterWrite,
+        "uncertain paragraph edit must not replay");
+}
 void continuousConfirmedText() {
     for (const bool sync : {false,true}) {
         DispatcherFixture f;f.context.synchronousEdit=sync;
@@ -955,6 +982,27 @@ void dispatcherDeleteReadbackAndRecovery() {
     check(sequence.m.text==L"new" && sequence.m.writeRanges.size()==3,"typing works after repeated boundary no-ops");
 }
 
+void navigationDiagnostics() {
+    auto verify=[](const char* key,LONG from,LONG to,const char* stage,bool wrapped=false) {
+        resetDiagnostics();DispatcherFixture f;WrappedView view(f.m);
+        if(wrapped)f.context.testView=&view;
+        f.m.text=wrapped?std::wstring(120,L'x'):std::wstring(L"ab\rcd\ref");
+        f.m.first=f.m.last=from;f.bind();
+        f.endpoint->lease->diagnostic.enabled=true;f.endpoint->lease->diagnostic.sink=captureDiagnostic;
+        f.send("edit",{{"text",""},{"key",key},{"extend",false}});
+        check(f.context.drain()==S_OK,"navigation callback");f.endpoint->tick();f.expect("applied",true,2);
+        check(diagnosticAt(stage).at("action")==key && diagnosticAt(stage).at("actual")==((to>from)-(to<from)) &&
+            diagnosticAt("SetSelection").at("hr")==0 && f.m.first==to && f.m.last==to &&
+            !f.m.writes && f.context.selectionCalls==1 && f.context.setSelectionCalls==1,
+            "record the navigation verb and direction without another selection query");
+    };
+    verify("ArrowLeft",4,3,"StepShift");verify("ArrowRight",4,5,"StepShift");
+    verify("LineStart",4,3,"RowShift");verify("LineEnd",4,5,"RowShift");
+    verify("LineUp",4,1,"RowShift");verify("LineDown",4,7,"RowShift");
+    verify("PageUp",4,0,"RowShift");verify("PageDown",4,8,"RowShift");
+    verify("LineDown",4,14,"RowHit",true);verify("LineStart",3,3,"RowBoundary");
+}
+
 void dispatcherDiagnosticsPreserveV2() {
     resetDiagnostics();DispatcherFixture f;f.m.text=L"AB";f.m.first=f.m.last=2;f.bind();
     f.endpoint->lease->diagnostic.enabled=true;f.endpoint->lease->diagnostic.sink=captureDiagnostic;
@@ -1185,10 +1233,10 @@ int main() {
         diagnosticsAreOptionalAndContentFree();diagnosticsDescribeLimitedRanges();
         focusedChildLease();failures();reentrantRevocation();readonlyStatusAndEpochs();
         eligibilityRevokesDelayedEdits();newBindingDoesNotReviveOldCallback();selectionReadReentrancy();continuousConfirmedText();
-        dispatcherRequestCompletionPaths();requestReturnReentrancyKeepsOriginalLease();
+        singleParagraphEnter();dispatcherRequestCompletionPaths();requestReturnReentrancyKeepsOriginalLease();
         statusQueryReentrancyKeepsOriginalObservation();bindingQueryOutputsCannotTargetReentrantBinding();
         dispatcherDeleteFailuresStayUnknown();dispatcherDeleteReadbackAndRecovery();
-        dispatcherDiagnosticsPreserveV2();requestDiagnosticsDistinguishSessionResultAvailability();
+        navigationDiagnostics();dispatcherDiagnosticsPreserveV2();requestDiagnosticsDistinguishSessionResultAvailability();
         pendingDiagnosticPollsStayQuietUntilRejection();rejectedEditDoesNotInheritPreviousDiagnosticResult();
         diagnosticEnvironmentRequiresExactOptIn();diagnosticBudgetIsSharedAndFailureSafe();
         actualDispatcherV2Contract();dispatcherStaleIdentityAndNoRevival();dispatcherUnknownAndEligibility();

@@ -22,12 +22,12 @@ enum class Stage {
     Begin, Eligibility, ThreadFocus, ActiveProfile, Foreground, Document, Context,
     Status, Lease, RequestEditSession, Callback, GetSelection, IsEmpty, Clone,
     ProbeShift, ProbeText, StepShift, Collapse, ExtendRange, CompareBoundary, QueryInsert, InsertTextAtSelection, SetText, SetSelection,
-    Complete, Reply, Timeout, Disconnect
+    Complete, Reply, Timeout, Disconnect, RowHit, RowShift, RowBoundary
 };
 
 enum class Action {
     None, Insert, Backspace, Delete, ArrowLeft, ArrowRight, Home, End, SelectAll,
-    Enter, Tab
+    Enter, Tab, LineStart, LineEnd, LineUp, LineDown, PageUp, PageDown
 };
 
 inline const char* Name(Stage stage) noexcept {
@@ -49,6 +49,9 @@ inline const char* Name(Stage stage) noexcept {
     case Stage::ProbeShift: return "ProbeShift";
     case Stage::ProbeText: return "ProbeText";
     case Stage::StepShift: return "StepShift";
+    case Stage::RowHit: return "RowHit";
+    case Stage::RowShift: return "RowShift";
+    case Stage::RowBoundary: return "RowBoundary";
     case Stage::Collapse: return "Collapse";
     case Stage::ExtendRange: return "ExtendRange";
     case Stage::CompareBoundary: return "CompareBoundary";
@@ -77,6 +80,12 @@ inline const char* Name(Action action) noexcept {
     case Action::SelectAll: return "SelectAll";
     case Action::Enter: return "Enter";
     case Action::Tab: return "Tab";
+    case Action::LineStart: return "LineStart";
+    case Action::LineEnd: return "LineEnd";
+    case Action::LineUp: return "LineUp";
+    case Action::LineDown: return "LineDown";
+    case Action::PageUp: return "PageUp";
+    case Action::PageDown: return "PageDown";
     }
     return "Unknown";
 }

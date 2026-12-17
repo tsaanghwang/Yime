@@ -30,6 +30,12 @@ td::Action diagnosticAction(const std::string& key, bool hasText) noexcept {
     if (key == "Delete") return td::Action::Delete;
     if (key == "ArrowLeft") return td::Action::ArrowLeft;
     if (key == "ArrowRight") return td::Action::ArrowRight;
+    if (key == "LineStart") return td::Action::LineStart;
+    if (key == "LineEnd") return td::Action::LineEnd;
+    if (key == "LineUp") return td::Action::LineUp;
+    if (key == "LineDown") return td::Action::LineDown;
+    if (key == "PageUp") return td::Action::PageUp;
+    if (key == "PageDown") return td::Action::PageDown;
     if (key == "Home") return td::Action::Home;
     if (key == "End") return td::Action::End;
     if (key == "SelectAll") return td::Action::SelectAll;
@@ -328,7 +334,7 @@ LONG visibleSpan(ITfContextView* view, TfEditCookie cookie, const RECT& area, co
 // Compute a destination before a single SetSelection. View geometry is
 // optional; no host text or coordinates leave the current edit session.
 HRESULT navigateRows(ITfContext* context, ComPtr<ITfRange>& caret, TfEditCookie cookie,
-                     std::string_view key) noexcept {
+                     std::string_view key, td::Recorder* diagnostic) noexcept {
     const bool page = key=="PageUp" || key=="PageDown";
     const bool back = key=="LineUp" || key=="LineStart" || key=="PageUp";
     const bool edge = key=="LineStart" || key=="LineEnd";
@@ -361,6 +367,7 @@ HRESULT navigateRows(ITfContext* context, ComPtr<ITfRange>& caret, TfEditCookie 
                 dest.top<=pt.y && pt.y<dest.bottom &&
                 (edge || (back ? dest.bottom<=box.top : dest.top>=box.bottom))) {
                 caret=std::move(hit);
+                observe(diagnostic, {td::Stage::RowHit, S_OK, true, back ? -1 : 1, (order>0)-(order<0)});
                 return S_OK;
             }
         }
@@ -375,7 +382,10 @@ HRESULT navigateRows(ITfContext* context, ComPtr<ITfRange>& caret, TfEditCookie 
     if (span->ShiftStart(cookie,-limit,&left,nullptr)!=S_OK || left>0 || left < -limit ||
         span->ShiftEnd(cookie,limit,&right,nullptr)!=S_OK || right<0 || right>limit) return E_FAIL;
     const LONG at=-left, size=right-left;
-    if (!size) return S_OK;
+    if (!size) {
+        observe(diagnostic, {td::Stage::RowBoundary, S_OK, false, back ? -1 : 1});
+        return S_OK;
+    }
     std::wstring buf;
     try { buf.resize(size); } catch (...) { return E_OUTOFMEMORY; }
     ULONG count=0;
@@ -430,10 +440,16 @@ HRESULT navigateRows(ITfContext* context, ComPtr<ITfRange>& caret, TfEditCookie 
     if (target>0 && target<size && ((IS_LOW_SURROGATE(buf[target]) && IS_HIGH_SURROGATE(buf[target-1])) ||
         (buf[target]==L'\n' && buf[target-1]==L'\r'))) target += back ? -1 : 1;
     // Never mistake a capped read for a document boundary.
-    if (target==at || (!target && left==-limit) || (target==size && right==limit)) return S_OK;
+    const bool capped = (!target && left==-limit) || (target==size && right==limit);
+    if (target==at || capped) {
+        observe(diagnostic, {td::Stage::RowBoundary, S_OK, false, back ? -1 : 1, 0, 0, 0, capped});
+        return S_OK;
+    }
     LONG moved=0;
     HRESULT hr = target<at ? caret->ShiftStart(cookie,target-at,&moved,nullptr)
                            : caret->ShiftEnd(cookie,target-at,&moved,nullptr);
+    // Report direction only. No offsets, document text or extra host queries.
+    observe(diagnostic, {td::Stage::RowShift, hr, true, target<at ? -1 : 1, (moved>0)-(moved<0)});
     if (hr!=S_OK || moved!=target-at) return E_FAIL;
     return caret->Collapse(cookie,target<at ? TF_ANCHOR_START : TF_ANCHOR_END);
 }
@@ -545,7 +561,7 @@ private:
         }
         if (lineNavigation(key_)) {
             if (collapse(range.Get(),selection.style.ase==TF_AE_START?TF_ANCHOR_START:TF_ANCHOR_END)!=S_OK) return E_FAIL;
-            if (navigateRows(context,range,cookie,key_)!=S_OK) return E_FAIL;
+            if (navigateRows(context,range,cookie,key_,diagnostic)!=S_OK) return E_FAIL;
             return select(range.Get(),TF_AE_NONE);
         }
         if (key_ == "SelectAll") {
@@ -847,7 +863,9 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             require(key == "Enter" || key == "Tab" || key == "Backspace" || key == "Delete" || key == "ArrowLeft" || key == "ArrowRight" || key == "Home" || key == "End" || key == "SelectAll" ||
                 lineNavigation(key) || !pairMarks(key).empty());
             require(!extend || key == "ArrowLeft" || key == "ArrowRight" || key == "Home" || key == "End");
-            if (key == "Enter") content = L"\r\n";
+            // One paragraph mark. A text store may interpret CR and LF as
+            // separate breaks. Leave file line-ending conversion to the host.
+            if (key == "Enter") content = L"\r";
             if (key == "Tab") content = L"\t";
         }
         diagnosticRequested = true;
