@@ -241,7 +241,7 @@ func (a *ui) applyTouchImmediate(action string) error {
 	case "minimize":
 		a.minimize()
 	case "close":
-		U("DestroyWindow").Call(a.h)
+		a.closeKeyboard()
 	case "theme":
 		if a.o.Theme == "dark" {
 			a.o.Theme = "original"

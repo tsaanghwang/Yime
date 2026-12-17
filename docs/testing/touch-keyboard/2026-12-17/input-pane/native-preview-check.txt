@@ -1,0 +1,14 @@
+87400500 framework.create hr=00000000 value=-1 edit_focused=1
+87400500 framework.advise hr=00000000 value=-1 edit_focused=1
+87400500 winrt.get hr=00000000 value=-1 edit_focused=1
+87400500 winrt.control hr=00000000 value=1 edit_focused=1
+87400500 winrt.listen hr=00000000 value=-1 edit_focused=1
+87400500 profile.query hr=00000000 value=-1 edit_focused=1
+87406593 preview.ready hr=00000000 value=-1 edit_focused=1
+87406593 preview.visible hr=00000000 value=0 edit_focused=1
+87406953 signal.show hr=00000000 value=3 edit_focused=1
+87407046 preview.visible hr=00000000 value=1 edit_focused=1
+87407734 signal.hide hr=00000000 value=4 edit_focused=1
+87407796 preview.visible hr=00000000 value=0 edit_focused=1
+87408453 ipc.check hr=00000000 value=0 edit_focused=1
+87408453 test.end hr=00000000 value=0 edit_focused=1

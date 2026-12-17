@@ -1,0 +1,68 @@
+[host]
+86641687 framework.create hr=00000000 value=-1 edit_focused=1
+86641687 framework.advise hr=00000000 value=-1 edit_focused=1
+86641687 winrt.get hr=00000000 value=-1 edit_focused=1
+86641687 winrt.control hr=00000000 value=1 edit_focused=1
+86641687 winrt.listen hr=00000000 value=-1 edit_focused=1
+86641687 profile.query hr=00000000 value=-1 edit_focused=1
+86641687 winrt.rect hr=00000000 value=0 edit_focused=1
+86641687 winrt.visible hr=00000000 value=0 edit_focused=1
+86641687 start hr=00000000 value=0 edit_focused=1
+86641781 location hr=00000000 value=0 edit_focused=1
+86641781 profile={B3C4D5E6-F7A8-9B0C-1D2E-3F4A5B6C7D8E}
+86712765 profile={FA550B04-5AD7-411F-A5AC-CA038EC515D7}
+86722906 winrt.show hr=00000000 value=-1 edit_focused=1
+86722906 framework.show hr=00000000 value=1 edit_focused=1
+86722921 location hr=00000000 value=1 edit_focused=1
+86728171 winrt.hide hr=00000000 value=-1 edit_focused=1
+86728171 framework.hide hr=00000000 value=-1 edit_focused=1
+86728171 winrt.hide hr=00000000 value=-1 edit_focused=1
+86728171 framework.hide hr=00000000 value=-1 edit_focused=1
+86728265 location hr=00000000 value=0 edit_focused=1
+86731578 profile={B3C4D5E6-F7A8-9B0C-1D2E-3F4A5B6C7D8E}
+86735062 winrt.show hr=00000000 value=-1 edit_focused=1
+86735062 framework.show hr=00000000 value=1 edit_focused=1
+86735156 location hr=00000000 value=1 edit_focused=1
+86737312 winrt.hide hr=00000000 value=-1 edit_focused=1
+86737312 framework.hide hr=00000000 value=-1 edit_focused=1
+86737312 winrt.hide hr=00000000 value=-1 edit_focused=1
+86737312 framework.hide hr=00000000 value=-1 edit_focused=1
+86737343 location hr=00000000 value=0 edit_focused=1
+86752500 winrt.show hr=00000000 value=-1 edit_focused=1
+86752500 framework.show hr=00000000 value=1 edit_focused=1
+86752531 location hr=00000000 value=1 edit_focused=1
+86755281 winrt.hide hr=00000000 value=-1 edit_focused=1
+86755281 framework.hide hr=00000000 value=-1 edit_focused=1
+86755281 winrt.hide hr=00000000 value=-1 edit_focused=1
+86755281 framework.hide hr=00000000 value=-1 edit_focused=1
+86755359 location hr=00000000 value=0 edit_focused=1
+86759296 profile={FA550B04-5AD7-411F-A5AC-CA038EC515D7}
+86760734 winrt.show hr=00000000 value=-1 edit_focused=1
+86760734 framework.show hr=00000000 value=1 edit_focused=1
+86760796 location hr=00000000 value=1 edit_focused=1
+86761734 final.location hr=00000000 value=1 edit_focused=1
+86761734 show.callbacks hr=00000000 value=8 edit_focused=1
+86761734 hide.callbacks hr=00000000 value=12 edit_focused=1
+
+[observer]
+86641656 framework.create hr=00000000 value=-1 edit_focused=0
+86641656 framework.advise hr=00000000 value=-1 edit_focused=0
+86641656 winrt.get hr=00000000 value=-1 edit_focused=0
+86641656 winrt.control hr=00000000 value=1 edit_focused=0
+86641656 winrt.listen hr=00000000 value=-1 edit_focused=0
+86641656 cross.create hr=00000000 value=-1 edit_focused=0
+86641656 cross.advise hr=80070005 value=-1 edit_focused=0
+86641656 winrt.rect hr=00000000 value=0 edit_focused=0
+86641656 winrt.visible hr=00000000 value=0 edit_focused=0
+86641656 start hr=00000000 value=0 edit_focused=0
+86641750 location hr=00000000 value=0 edit_focused=1
+86722921 location hr=00000000 value=1 edit_focused=1
+86728265 location hr=00000000 value=0 edit_focused=1
+86735156 location hr=00000000 value=1 edit_focused=1
+86737343 location hr=00000000 value=0 edit_focused=1
+86752531 location hr=00000000 value=1 edit_focused=1
+86755343 location hr=00000000 value=0 edit_focused=1
+86760796 location hr=00000000 value=1 edit_focused=1
+86761734 final.location hr=00000000 value=1 edit_focused=1
+86761734 show.callbacks hr=00000000 value=0 edit_focused=1
+86761734 hide.callbacks hr=00000000 value=0 edit_focused=1

@@ -16,6 +16,11 @@ class ProductIdentityTests(unittest.TestCase):
         self.product = read('tools/yimecore/18u-touch-product.json')
         self.standard = read('tools/yimecore/local-product.json')
 
+    def test_touch_profile_name(self):
+        for suffix in ('', '-arm64'):
+            product = read(f'tools/yimecore/18u-touch-product{suffix}.json')
+            self.assertEqual(product['display_name'], '音元拼音（56键触摸盘）')
+
     def test_independent_product_identity(self):
         identity = self.product['identity']
         for key in ('clsid', 'profile'):

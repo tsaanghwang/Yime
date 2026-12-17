@@ -86,6 +86,7 @@ type input struct {
 	Data [32]byte
 }
 type ui struct {
+	tray                *keyboardTray
 	tsf                 frontendSession
 	follow              *focusFollower
 	autoMinimized       bool
@@ -243,6 +244,15 @@ func run(o options) error {
 		hostWindow, _, _ := U("GetForegroundWindow").Call()
 		m = currentMonitor(hostWindow)
 	}
+	if o.fourBoards() && o.ScreenMM == 597.73 {
+		if dc, _, _ := U("GetDC").Call(0); dc != 0 {
+			mm, _, _ := G("GetDeviceCaps").Call(dc, 4)
+			U("ReleaseDC").Call(0, dc)
+			if mm >= 100 && mm <= 3000 {
+				o.ScreenMM = float64(mm)
+			}
+		}
+	}
 	ppm, e := tk.PixelsPerMM(int(m.Monitor.R-m.Monitor.L), o.ScreenMM)
 	if e != nil {
 		return e
@@ -252,6 +262,20 @@ func run(o options) error {
 		return e
 	}
 	a := &ui{s: tk.NewState(b), ppm: ppm, o: o, owners: map[uint32]target{}, top: top, border: border, status: "English text / Ctrl Alt shortcuts. Chinese composition is not connected in this milestone.", monitorName: syscall.UTF16ToString(m.Device[:])}
+	if o.InstalledTSF || o.TrayPreview {
+		if o.TrayPreview {
+			a.tray, e = openTrayEvent(fmt.Sprintf("Local\\Yime.TrayPreview.Four.v1.%d", o.PaneOwner))
+			if a.tray != nil {
+				a.tray.preview56 = true
+			}
+		} else {
+			a.tray, e = acquireTray()
+		}
+		if e != nil || a.tray == nil {
+			return e
+		}
+		defer k32.NewProc("CloseHandle").Call(a.tray.reopen)
+	}
 	defer a.stopKeySound()
 	a.s.Original = o.KeyView == "original"
 	if o.TouchUI {
@@ -288,12 +312,19 @@ func run(o options) error {
 		a.s.Original = a.preview.original()
 		a.top = 300
 		if o.NativeCN {
-			a.nativeCN, err = newNativeCNView(o.Root, b.LayoutID)
+			if o.fourBoards() {
+				a.nativeCN, err = newTrayView(o.Root, b.LayoutID)
+			} else {
+				a.nativeCN, err = newNativeCNView(o.Root, b.LayoutID)
+			}
 			if err != nil {
 				return err
 			}
 			a.s.Board.Bounds.Width, a.s.Board.Bounds.Height = 18, 5.5
 			a.nativeCN.workWidth = int(m.Work.R - m.Work.L)
+			if o.fourBoards() {
+				a.sizeFour(m.Work)
+			}
 			a.top = 0
 		}
 		if o.TouchUI {
@@ -356,6 +387,9 @@ func run(o options) error {
 	}
 	if o.NativeCN {
 		title = "Yime Native CN Phase 1 (local preview)"
+		if o.TrayPreview {
+			title = "音元拼音（56键触摸盘） · 双图标试用版"
+		}
 		if o.OwnTSFDemo {
 			title = "Yime Native CN Phase 1 (isolated TSF test)"
 		} else if o.InstalledTSF {
@@ -367,6 +401,12 @@ func run(o options) error {
 	}
 	if o.InstalledTSF && !o.NativeCN {
 		title = "Yime 18u 安装版触控键盘 · TSF"
+	}
+	if o.fourBoards() && !o.TrayPreview {
+		title = "音元拼音（56键触摸盘）"
+		if o.Preview {
+			title += " · 本地预览"
+		}
 	}
 	if o.OwnTSFDemo {
 		title = "Yime 18u 独立 TSF 自有宿主演示（非安装输入法）"
@@ -386,7 +426,7 @@ func run(o options) error {
 		return fmt.Errorf("CreateWindow: %w", err)
 	}
 	a.h = h
-	if a.follow != nil {
+	if a.follow != nil || o.TrayPreview {
 		if n, _, _ := U("SetTimer").Call(h, autoFocusTimer, 100, 0); n == 0 {
 			U("DestroyWindow").Call(h)
 			return fmt.Errorf("automatic focus monitor unavailable")
@@ -443,7 +483,21 @@ func run(o options) error {
 			return err
 		}
 	}
-	U("ShowWindow").Call(h, 4)
+	if o.PaneOwner != 0 {
+		if err := a.startPaneTest(); err != nil {
+			return err
+		}
+	} else if a.tray != nil {
+		a.startTray()
+	}
+	if o.PaneOwner == 0 && a.tray != nil && a.tray.registered && o.InstalledTSF && o.fourBoards() {
+		// Wait for this profile on the actual foreground thread, even on
+		// first launch. The timer continues while the window is hidden.
+		a.tray.following = true
+		a.hideKeyboard(trayProfileHidden)
+	} else if o.PaneOwner == 0 {
+		U("ShowWindow").Call(h, 4)
+	}
 	U("UpdateWindow").Call(h)
 	// Start only after dictionaries, fonts and the visible window are ready.
 	// Opening during the heavy startup load differs from a successful restore.
@@ -479,7 +533,9 @@ func run(o options) error {
 	if o.HostSmoke {
 		return a.hostSmoke(instance)
 	}
-	if ok, _, _ := U("RegisterHotKey").Call(h, 1, 0x4003, 'K'); ok == 0 {
+	if o.PaneOwner != 0 {
+		// No global shortcuts or icon for the single-entry experiment.
+	} else if ok, _, _ := U("RegisterHotKey").Call(h, 1, 0x4003, 'K'); ok == 0 {
 		a.status = "Ctrl+Alt+K unavailable; use Minimize and restore from the taskbar."
 	} else {
 		defer U("UnregisterHotKey").Call(h, 1)
@@ -651,7 +707,7 @@ func (a *ui) toolbar(x, y int32) {
 	case "minimize":
 		a.minimize()
 	case "close":
-		U("DestroyWindow").Call(a.h)
+		a.closeKeyboard()
 	case "help":
 		a.showHelp()
 	}
@@ -721,6 +777,9 @@ func (a *ui) resize() bool {
 	m := currentMonitor(a.h)
 	if a.nativeCN != nil {
 		a.nativeCN.workWidth = int(m.Work.R - m.Work.L)
+		if a.nativeCN.four != nil {
+			a.sizeFour(m.Work)
+		}
 	}
 	w, h, headerHeight := a.windowGeometry(a.displayPPM())
 	if w > int(m.Work.R-m.Work.L) || h > int(m.Work.B-m.Work.T) {
@@ -730,7 +789,7 @@ func (a *ui) resize() bool {
 	current := rect{}
 	U("GetWindowRect").Call(a.h, uintptr(unsafe.Pointer(&current)))
 	position := centeredResize(current, m.Work, int32(w), int32(h))
-	if a.fitScreen {
+	if a.fitScreen || a.nativeCN != nil && a.nativeCN.four != nil {
 		position = bottomCentered(m.Work, int32(w), int32(h))
 	}
 	oldTop := a.top
@@ -752,6 +811,21 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 	if a == nil || a.h != h {
 		return def(h, msg, w, l)
 	}
+	if t := a.tray; t != nil {
+		switch msg {
+		case wmTray:
+			a.trayCallback(w, l)
+			return 0
+		case 0x0010: // WM_CLOSE
+			a.closeKeyboard()
+			return 0
+		case t.created:
+			if t.created != 0 {
+				a.refreshTray()
+				return 0
+			}
+		}
+	}
 	if a.inputTrace != nil && tracedInputMessage(msg, len(a.previewTouches) != 0) {
 		a.traceInput("before", msg, w, l)
 		defer a.traceInput("after", msg, w, l)
@@ -767,8 +841,14 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 			a.invalidate()
 			return 0
 		}
-		if w == autoFocusTimer && a.follow != nil {
-			a.pollAutoFocus(time.Now())
+		if w == autoFocusTimer && (a.follow != nil || a.o.TrayPreview) {
+			if a.o.PaneOwner != 0 {
+				a.pollPaneTest()
+				return 0
+			}
+			now := time.Now()
+			a.pollTray(now)
+			a.pollAutoFocus(now)
 			return 0
 		}
 		if w == ownDemoTimer && a.demo != nil {
@@ -786,7 +866,7 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 		}
 		if w == 1 { // SIZE_MINIMIZED
 			a.suspendForMinimize()
-		} else {
+		} else if a.tray == nil || a.tray.visibility == trayVisible {
 			a.autoMinimized = false
 			a.soundSuspended = false
 			if a.soundWindowReady {
@@ -794,11 +874,22 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 			}
 		}
 	case 0x0112: // WM_SYSCOMMAND
+		if a.tray != nil && w&0xfff0 == scQuitKeyboard {
+			a.trayCommand(trayQuit)
+			return 0
+		}
 		if w&0xfff0 == 0xf120 { // SC_RESTORE: taskbar click, without taking host focus.
-			U("ShowWindow").Call(h, 4) // SW_SHOWNOACTIVATE
+			a.showKeyboard()
 			return 0
 		}
 	case 0x0002:
+		if a.o.PaneOwner != 0 {
+			U("RemovePropW").Call(h, ptr(str(panePreviewMarker)))
+		}
+		if a.tray != nil {
+			a.tray.remove(h)
+		}
+		U("KillTimer").Call(h, autoFocusTimer)
 		a.stopAutoFocus()
 		if a.demo != nil {
 			U("KillTimer").Call(h, ownDemoTimer)
@@ -843,6 +934,10 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 			a.displayChanged()
 		}
 	case 0x0312:
+		if a.tray != nil {
+			a.trayCommand(trayToggle)
+			return 0
+		}
 		if iconic, _, _ := U("IsIconic").Call(h); iconic != 0 {
 			U("ShowWindow").Call(h, 4) // SW_SHOWNOACTIVATE
 		} else {

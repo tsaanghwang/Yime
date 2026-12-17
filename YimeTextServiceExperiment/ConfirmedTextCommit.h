@@ -14,7 +14,8 @@ enum class CommitStep { Query, Insert, Collapse, Select };
 
 template<class Valid, class Observe>
 HRESULT CommitConfirmedText(ITfContext* context, TfEditCookie cookie, const std::wstring& text,
-                            InsertedRange policy, Valid valid, Observe observe) {
+                            InsertedRange policy, Valid valid, Observe observe,
+                            bool beforeClosingMark = false) {
     if (!context || text.size() > LONG_MAX) return E_INVALIDARG;
     Microsoft::WRL::ComPtr<ITfInsertAtSelection> insertion;
     HRESULT hr = context->QueryInterface(IID_PPV_ARGS(&insertion));
@@ -34,6 +35,14 @@ HRESULT CommitConfirmedText(ITfContext* context, TfEditCookie cookie, const std:
     // The touch endpoint needs a known caret before accepting a further edit.
     if (!inserted) return policy == InsertedRange::AllowMissing ? S_OK : E_UNEXPECTED;
     if (!valid()) return E_ABORT;
+    // Paired punctuation places the caret inside the inserted range. This
+    // is still one mutation and one selection on the original edit cookie.
+    if (beforeClosingMark) {
+        LONG moved = 0;
+        hr = inserted->ShiftEnd(cookie, -1, &moved, nullptr);
+        if (hr != S_OK || moved != -1) return FAILED(hr) ? hr : E_UNEXPECTED;
+        if (!valid()) return E_ABORT;
+    }
     hr = inserted->Collapse(cookie, TF_ANCHOR_END);
     observe(CommitStep::Collapse, hr);
     if (FAILED(hr)) return hr;

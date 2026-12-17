@@ -15,6 +15,11 @@ import (
 // its executable, not trusted merely because a neighbouring JSON says so.
 var portableResourcesSHA256 string
 
+const trayProjection = "prototypes/touch-terminal/encoding/yime_yinyuan_layout.json"
+const trayLayouts = "go-backend/cmd/yime-touch-keyboard/fourboards/"
+
+var trayBoards = [...]string{"CN55-13-punctuation-swipe", "EN55-14A-56-keys", "Compact-01-48-keys", "Compact-05-shared-symbols"}
+
 type portableResources struct {
 	SchemaVersion int               `json:"schemaVersion"`
 	Scope         string            `json:"scope"`
@@ -109,7 +114,17 @@ func preparePortable(o *options, root, expected string) error {
 		}
 		o.DataDir = data
 	}
-	if o.NativeCN && (o.OwnTSFDemo || o.InstalledTSF || installedNativeCNPackage == "1") {
+	if o.fourBoards() || trayPreviewOnly == "1" || installedFourPackage == "1" {
+		assets := []string{trayProjection, trayLayouts + "popup.json"}
+		for _, name := range trayBoards {
+			assets = append(assets, trayLayouts+name+".json")
+		}
+		for _, path := range assets {
+			if len(r.Files[path]) != 64 {
+				return fmt.Errorf("tray layout not bound: %s", path)
+			}
+		}
+	} else if o.NativeCN && (o.OwnTSFDemo || o.InstalledTSF || installedNativeCNPackage == "1") {
 		for _, f := range nativeCNDemoAssets {
 			if len(r.Files[f]) != 64 {
 				return fmt.Errorf("native CN matrix asset not bound: %s", f)

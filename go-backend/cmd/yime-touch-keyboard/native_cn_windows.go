@@ -20,6 +20,7 @@ type nativeCNLayer struct {
 	Popup  []nativeCNAction
 }
 type nativeCNKey struct {
+	extra                           capInfo
 	ID, Legend, Phase1, DisplayRole string
 	RectU                           []float64
 	Layers                          map[string]nativeCNLayer
@@ -31,6 +32,8 @@ type nativeCNContract struct {
 	LockKeyTransitions map[string]map[string]string
 }
 type nativeCNContact struct {
+	delay          time.Duration
+	moved          bool
 	key, candidate int
 	area           rect
 	x, y           int32
@@ -52,6 +55,7 @@ const (
 const nativeCNPopupDelay = 420 * time.Millisecond
 
 type nativeCNView struct {
+	four      *fourBoards
 	spec      nativeCNContract
 	palette   keyboardlab.CNPhase1Palette
 	fonts     nativeCNFonts
@@ -73,10 +77,9 @@ func newNativeCNView(root, layoutID string) (*nativeCNView, error) {
 		return nil, err
 	}
 	for i, k := range v.spec.Keys {
-		// The shared layout reserves this key for a future tray feature.
-		// Only this standalone Win32 preview uses the taskbar as a fallback.
+		// The installed frontend owns the tray. Isolated previews keep
+		// the original taskbar behavior without changing the shared layout.
 		if k.ID == "CN.CTL.hideToTray" && k.Action == (nativeCNAction{Kind: "command", Value: "hideToTray"}) && k.Phase1 == "deferred" {
-			v.spec.Keys[i].Action.Value = "minimizeTaskbar"
 			v.spec.Keys[i].Phase1 = "preview"
 		}
 		q := k.RectU
@@ -95,6 +98,9 @@ func newNativeCNView(root, layoutID string) (*nativeCNView, error) {
 }
 
 func (v *nativeCNView) cancel() {
+	if v.four != nil {
+		v.four.closing = 0
+	}
 	v.contacts = make(map[uint32]*nativeCNContact)
 	v.latched = make(map[string]bool)
 	v.lock = "unlocked"
@@ -110,6 +116,12 @@ func (v *nativeCNView) modifiers() (shift, alt bool) {
 	return
 }
 func (v *nativeCNView) layer(shift, alt bool) string {
+	if v.four != nil {
+		if shift || v.lock == "shiftLock" {
+			return "topLeft"
+		}
+		return "bottomLeft"
+	}
 	m := "plain"
 	if shift && alt {
 		m = "ShiftAndAltGr"
@@ -122,6 +134,9 @@ func (v *nativeCNView) layer(shift, alt bool) string {
 }
 
 func (a *ui) nativeBox(x, y, w, h float64) rect {
+	if f := a.nativeCN.four; f != nil {
+		return f.box(x, y, w, h)
+	}
 	uY := tk.UnitMM * a.ppm
 	uX := uY
 	if a.o.NativeCNWide && a.nativeCN.workWidth > 2*a.border {
@@ -136,6 +151,10 @@ func (a *ui) nativeKeyBox(k nativeCNKey) rect {
 	return a.nativeBox(q[0], q[1], q[2], q[3])
 }
 func (a *ui) nativeCandidateBox(i, count int) rect {
+	if f := a.nativeCN.four; f != nil && f.mode != wide56 {
+		w := 8. / float64(max(count, 1))
+		return f.box(1+float64(i)*w, 0, w, 1)
+	}
 	if a.nativeCN.expanded {
 		return a.nativeBox(1.5+float64(i%3)*5, float64(i/3)*nativeCandidateExpandedU, 5, nativeCandidateExpandedU)
 	}
@@ -174,11 +193,23 @@ func (a *ui) nativeDown(id uint32, x, y int32) {
 		}
 	}
 	for i, k := range v.spec.Keys {
+		if k.extra.idle && a.preview.snapshot.State.RawInput != "" {
+			continue
+		}
 		box := a.nativeKeyBox(k)
 		if k.Phase1 == "deferred" || !inside(box, x, y) || (a.preview.fault && !a.nativeControlWhileUnbound(k)) {
 			continue
 		}
 		g.key, g.area = i, box
+		g.delay = nativeCNPopupDelay
+		if v.four != nil {
+			g.delay = fourDelay
+			for _, other := range v.contacts {
+				if other.key == i || other.popupReady() {
+					return
+				}
+			}
+		}
 		switch k.Action.Value {
 		case "shiftLeft", "shiftRight":
 			g.mod = "Shift"
@@ -191,7 +222,7 @@ func (a *ui) nativeDown(id uint32, x, y int32) {
 			g.popup = k.Layers[g.layer].Popup
 			g.started = time.Now()
 			if len(g.popup) > 0 && a.h != 0 {
-				U("SetTimer").Call(a.h, nativeCNPopupTimer, 420, 0)
+				U("SetTimer").Call(a.h, nativeCNPopupTimer, uintptr(g.delay.Milliseconds()), 0)
 			}
 			clear(v.latched)
 			for _, held := range v.contacts {
@@ -209,6 +240,12 @@ func (a *ui) nativeMove(id uint32, x, y int32) {
 	if g := a.nativeCN.contacts[id]; g != nil {
 		if g.popupReady() {
 			a.invalidate()
+			return
+		}
+		if a.nativeCN.four != nil && g.key >= 0 {
+			if math.Hypot(float64(x-g.x), float64(y-g.y)) > .32*float64(g.area.B-g.area.T) {
+				g.moved = true
+			}
 			return
 		}
 		if !inside(g.area, x, y) || g.candidate >= 0 && math.Hypot(float64(x-g.x), float64(y-g.y)) > 7 {
@@ -272,6 +309,12 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 		}
 		return
 	}
+	if v.four != nil && g.moved {
+		if act := v.spec.Keys[g.key].slide(g, x, y); act.Kind != "" {
+			a.nativeFeedback(a.nativeAction(act, g.stamp), true)
+		}
+		return
+	}
 	if g.left {
 		return
 	}
@@ -284,6 +327,16 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 	}
 	k := v.spec.Keys[g.key]
 	if k.Action.Value == "levelLock" {
+		if v.four != nil {
+			if v.lock == "shiftLock" {
+				v.lock = "unlocked"
+			} else {
+				v.lock = "shiftLock"
+			}
+			clear(v.contacts)
+			a.nativeFeedback(nil, true)
+			return
+		}
 		gesture := "tap"
 		if g.alt {
 			gesture = "AltGrTap"
@@ -304,16 +357,20 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 	if action.Kind == "" {
 		return // no action on contradictory modifiers
 	}
-	a.nativeFeedback(a.nativeAction(action, g.stamp), action.Value != "minimizeTaskbar")
+	a.nativeFeedback(a.nativeAction(action, g.stamp), action.Value != "hideToTray")
 }
 
 func (g *nativeCNContact) popupReady() bool {
-	return !g.left && len(g.popup) > 0 && time.Since(g.started) >= nativeCNPopupDelay
+	return !g.left && !g.moved && len(g.popup) > 0 && time.Since(g.started) >= g.delay
 }
 func (a *ui) nativePopupBox(g *nativeCNContact, i int) rect {
 	q := a.nativeCN.spec.Keys[g.key].RectU
 	w := float64(len(g.popup))
-	x := math.Max(0, math.Min(18-w, q[0]+q[2]/2-w/2))
+	width := 18.
+	if f := a.nativeCN.four; f != nil {
+		width, _ = f.dimensions()
+	}
+	x := math.Max(0, math.Min(width-w, q[0]+q[2]/2-w/2))
 	y := q[1] - .65
 	if y < 0 {
 		y = q[1] + q[3]
@@ -321,11 +378,17 @@ func (a *ui) nativePopupBox(g *nativeCNContact, i int) rect {
 	return a.nativeBox(x+float64(i), y, 1, .65)
 }
 func (a *ui) nativeWindowControl(k nativeCNKey) bool {
-	return k.Action.Value == "minimizeTaskbar" || k.Action.Value == "settings" || k.Action.Value == "candidateToggle"
+	if a.nativeCN != nil && a.nativeCN.four != nil && (k.Action.Value == "language" || k.Action.Value == "size" || k.Action.Value == "symbols") {
+		return true
+	}
+	return k.Action.Value == "hideToTray" || k.Action.Value == "settings" || k.Action.Value == "candidateToggle"
 }
 
 func (a *ui) nativeControlWhileUnbound(k nativeCNKey) bool {
-	return k.Action.Value == "minimizeTaskbar" || ((a.demo != nil || a.o.InstalledTSF) && k.Action.Value == "settings")
+	if a.o.InstalledTSF && a.nativeCN != nil && a.nativeCN.four != nil {
+		return a.nativeWindowControl(k)
+	}
+	return k.Action.Value == "hideToTray" || ((a.demo != nil || a.o.InstalledTSF) && k.Action.Value == "settings")
 }
 
 func (a *ui) validateNativeCNHost(g *nativeCNContact) bool {
@@ -367,6 +430,11 @@ func (a *ui) nativeAction(action nativeCNAction, stamp previewStamp) error {
 	if stamp != p.stamp() {
 		return nil
 	}
+	if v.four != nil {
+		if handled, err := a.fourAction(action); handled {
+			return err
+		}
+	}
 	switch action.Kind {
 	case "encode":
 		return p.dispatch(keyboardlab.Event{Type: "input", Code: v.codes[action.Value]})
@@ -389,9 +457,9 @@ func (a *ui) nativeAction(action nativeCNAction, stamp previewStamp) error {
 		return nil
 	case "command":
 		switch action.Value {
-		case "minimizeTaskbar":
+		case "hideToTray":
 			if a.h != 0 {
-				a.minimize()
+				a.hideKeyboard(trayUserHidden)
 			}
 			return nil
 		case "settings":
@@ -446,6 +514,10 @@ func (a *ui) nativeAction(action nativeCNAction, stamp previewStamp) error {
 
 func (a *ui) drawNativeCN(dc uintptr, r rect) {
 	v, p := a.nativeCN, a.preview
+	if v.four != nil {
+		a.drawFour(dc, r)
+		return
+	}
 	fill(dc, r, nativeBGR(v.palette.Background))
 	unit := tk.UnitMM * a.ppm
 	fonts := &v.fonts

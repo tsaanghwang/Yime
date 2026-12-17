@@ -1,0 +1,56 @@
+[host]
+86814359 framework.create hr=00000000 value=-1 edit_focused=1
+86814359 framework.advise hr=00000000 value=-1 edit_focused=1
+86814359 winrt.get hr=00000000 value=-1 edit_focused=1
+86814359 winrt.control hr=00000000 value=1 edit_focused=1
+86814359 winrt.listen hr=00000000 value=-1 edit_focused=1
+86814359 profile.query hr=00000000 value=-1 edit_focused=1
+86814359 winrt.rect hr=00000000 value=0 edit_focused=1
+86814359 winrt.visible hr=00000000 value=0 edit_focused=1
+86814359 start hr=00000000 value=0 edit_focused=1
+86814453 location hr=00000000 value=0 edit_focused=1
+86814453 profile={B3C4D5E6-F7A8-9B0C-1D2E-3F4A5B6C7D8E}
+86814828 handoff.ready hr=00000000 value=-1 edit_focused=1
+86856000 handoff.ready hr=00000000 value=-1 edit_focused=1
+86866046 winrt.show hr=00000000 value=-1 edit_focused=1
+86866046 framework.show hr=00000000 value=1 edit_focused=1
+86866093 location hr=00000000 value=1 edit_focused=1
+86866093 handoff.open hr=00000000 value=-1 edit_focused=1
+86869593 winrt.hide hr=00000000 value=-1 edit_focused=1
+86869593 framework.hide hr=00000000 value=-1 edit_focused=1
+86869593 winrt.hide hr=00000000 value=-1 edit_focused=1
+86869593 framework.hide hr=00000000 value=-1 edit_focused=1
+86869609 location hr=00000000 value=0 edit_focused=1
+86869609 handoff.closed hr=00000000 value=-1 edit_focused=1
+86872734 profile={FA550B04-5AD7-411F-A5AC-CA038EC515D7}
+86873109 handoff.end hr=00000000 value=0 edit_focused=1
+86873109 final.location hr=00000000 value=0 edit_focused=1
+86873109 show.callbacks hr=00000000 value=2 edit_focused=1
+86873109 hide.callbacks hr=00000000 value=4 edit_focused=1
+
+[observer]
+86814312 framework.create hr=00000000 value=-1 edit_focused=0
+86814312 framework.advise hr=00000000 value=-1 edit_focused=0
+86814312 winrt.get hr=00000000 value=-1 edit_focused=0
+86814312 winrt.control hr=00000000 value=1 edit_focused=0
+86814312 winrt.listen hr=00000000 value=-1 edit_focused=0
+86814312 cross.create hr=00000000 value=-1 edit_focused=0
+86814312 cross.advise hr=80070005 value=-1 edit_focused=0
+86814312 cross.winrt.get hr=00000000 value=-1 edit_focused=0
+86814312 cross.winrt.error hr=80070005 value=-1 edit_focused=0
+86814328 winrt.rect hr=00000000 value=0 edit_focused=0
+86814328 winrt.visible hr=00000000 value=0 edit_focused=0
+86814328 start hr=00000000 value=0 edit_focused=0
+86814421 location hr=00000000 value=0 edit_focused=1
+86814796 handoff.ready hr=00000000 value=-1 edit_focused=1
+86855984 handoff.ready hr=00000000 value=-1 edit_focused=1
+86866140 location hr=00000000 value=1 edit_focused=1
+86866140 handoff.open hr=00000000 value=-1 edit_focused=1
+86867359 TryHide hr=00000000 value=1 edit_focused=1
+86869609 location hr=00000000 value=0 edit_focused=1
+86869609 handoff.closed hr=00000000 value=2250 edit_focused=1
+86869609 handoff.card hr=00000000 value=1 edit_focused=1
+86873203 handoff.focus-lost hr=00000000 value=-1 edit_focused=0
+86873203 final.location hr=00000000 value=0 edit_focused=0
+86873203 show.callbacks hr=00000000 value=0 edit_focused=0
+86873203 hide.callbacks hr=00000000 value=0 edit_focused=0

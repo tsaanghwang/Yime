@@ -65,9 +65,11 @@ public:
         if(n==0 && m.discardDeletion)return S_OK;
         m.text.replace(first,last-first,value,n);last=first+n;++m.writes;if(m.afterWrite)m.afterWrite();return S_OK;
     }
-    STDMETHODIMP GetText(TfEditCookie,DWORD,WCHAR* out,ULONG max,ULONG* count) override {
+    STDMETHODIMP GetText(TfEditCookie,DWORD flags,WCHAR* out,ULONG max,ULONG* count) override {
         ++m.readCalls;*count=0;if(FAILED(m.read))return m.read;
-        *count=std::min({max,m.maxRead,static_cast<ULONG>(last-first)});std::copy_n(m.text.data()+first,*count,out);return S_OK;
+        *count=std::min({max,m.maxRead,static_cast<ULONG>(last-first)});std::copy_n(m.text.data()+first,*count,out);
+        if(flags&TF_TF_MOVESTART)first+=*count;
+        return S_OK;
     }
     STDMETHODIMP Collapse(TfEditCookie,TfAnchor anchor) override {
         ++m.collapseCalls;if(m.failCollapseCall==m.collapseCalls)return m.collapse;
@@ -314,6 +316,25 @@ void selectionFailuresAndSelectedBackspace() {
         check(f.m.writes==1 && f.m.selections==1 && f.m.startShifts.empty() &&
             f.m.endShifts.empty() && f.m.readCalls==0,"selected deletion does not probe or expand the range");
     }
+}
+void fourBoardEdits() {
+    Fixture f;
+    f.apply({},"PairBook");
+    check(f.m.text==L"《》" && f.m.first==1 && f.m.last==1 && f.m.writes==1,"pair inserted once");
+    f.apply(L"书");
+    f.apply({},"PairBook");
+    check(f.m.text==L"《书》" && f.m.first==3 && f.m.writes==2,"skip right punctuation");
+    f.m.first=1; f.m.last=2;
+    f.apply({},"PairRound");
+    check(f.m.text==L"《（书）》" && f.m.first==3 && f.m.last==3,"wrap selected text");
+    Fixture lines;
+    lines.m.text=L"ab\r\ncde"; lines.m.first=lines.m.last=1;
+    lines.apply({},"LineDown"); check(lines.m.first==5 && lines.m.last==5,"line down");
+    lines.apply({},"LineUp"); check(lines.m.first==1 && lines.m.last==1 && !lines.m.writes,"line up");
+    Fixture refused;
+    refused.m.maxEndShift=0;
+    refused.queue({},"PairASCII");
+    check(FAILED(refused.context.drain()) && refused.m.writes==1 && !refused.m.selections,"no replay after paired caret failure");
 }
 void limitedRangeCharacterization() {
     // Characterize the existing BMP behavior without treating host limitations as
@@ -1087,9 +1108,28 @@ void dispatcherUnknownAndEligibility() {
     check(!statusUnknown.context.pending && statusUnknown.m.writes==0,"unknown writable status fails closed");
 }
 }
+static void trayFocusIsDisplayOnly() {
+    DispatcherFixture f;
+    auto& endpoint = *f.endpoint;
+    endpoint.window = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    check(endpoint.window != nullptr, "disposable tray focus message window");
+    auto expect = [&](ULONG_PTR hint) {
+        endpoint.publishTrayFocus();
+        check(reinterpret_cast<ULONG_PTR>(GetPropW(endpoint.window, YIME_TOUCH_FRONTEND_PREFIX_W L"TrayFocus")) == hint,
+              "tray hint must match active key and thread focus");
+        check(f.m.writes == 0 && !endpoint.lease, "tray hint cannot bind or commit");
+    };
+    expect(1);
+    f.eligibility->keyFocused = false; expect(2);
+    f.eligibility->keyFocused = true; f.eligibility->threadFocused = false; expect(2);
+    f.eligibility->threadFocused = true; expect(1);
+    f.eligibility->alive = false; expect(2);
+}
+
 int main() {
     try {
-        actualEligibilityQueries();edits();selectionFailuresAndSelectedBackspace();limitedRangeCharacterization();
+        trayFocusIsDisplayOnly();
+        actualEligibilityQueries();edits();fourBoardEdits();selectionFailuresAndSelectedBackspace();limitedRangeCharacterization();
         diagnosticsAreOptionalAndContentFree();diagnosticsDescribeLimitedRanges();
         focusedChildLease();failures();reentrantRevocation();readonlyStatusAndEpochs();
         eligibilityRevokesDelayedEdits();newBindingDoesNotReviveOldCallback();selectionReadReentrancy();continuousConfirmedText();

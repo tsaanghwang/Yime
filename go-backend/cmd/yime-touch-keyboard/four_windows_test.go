@@ -1,0 +1,262 @@
+//go:build windows && (amd64 || arm64)
+
+package main
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+func TestFourInstalledActions(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	s := &autoUITestSession{}
+	a, _ := autoUIFixture(t, func(hostTarget) (frontendSession, error) { return s, nil })
+	attachFour(t, a)
+	a.o.Preview, a.o.TrayPreview = false, false
+	a.o.NativeCN = true
+	settleAutoUI(t, a, time.Now(), func() bool { return a.tsf == s })
+	tap := func(label string) { nativeTap(t, a, findFour(t, a, label)) }
+	tap("strip.a")
+	tap("Shift")
+	tap("N10")
+	tap("中文")
+	tap("q")
+	tap("q")
+	tap("Backspace")
+	tap("⌨")
+	tap("符")
+	tap("÷")
+	tap("返回")
+	tap("⌨")
+	tap("↑")
+	if got := fmt.Sprint(s.texts); got != "[a  q q  ÷ ]" || fmt.Sprint(s.keys) != "[ PairDouble   Backspace  LineUp]" || s.edits != 7 || len(a.preview.editor.text) != 0 {
+		t.Fatalf("%q %q %s", s.texts, s.keys, a.touchMessage)
+	}
+	tap("英文")
+	tap("N09")
+	if s.edits != 7 || a.preview.snapshot.State.RawInput == "" {
+		t.Fatal("raw codes must not go to host")
+	}
+	a.autoFocusChanged()
+	tap("strip.b")
+	if s.edits != 7 || a.preview.snapshot.State.RawInput != "" {
+		t.Fatal("focus loss did not revoke composition")
+	}
+}
+
+// Independent snapshots of the reviewed Yime-Touch-Preview.html boards array.
+// Compare every rectangle, KLE legend, character-key flag and homing mark.
+func TestFourReviewedBoards(t *testing.T) {
+	a := nativeCNFixture(t)
+	attachFour(t, a)
+	pages := a.nativeCN.four.pages
+	for i, want := range []string{
+		"eddddb38c047326c1eabe8151e13b9b59dc057c5a4c3b7148fc4fa98676020a0",
+		"451d6b81b6770fecdecbffb742371814a8a2b19ab3091d1c31b9cea3818c9f72",
+		"540b0aa743faf9763870004873b37c8124f62879d5d12e5d8efe963d948b79f2",
+		"190f77b1fbab5c721d8140b74924b87811259a25a6d82c3a9125bf043ff392d0",
+	} {
+		keys := [][]nativeCNKey{pages[0][0], pages[0][1], pages[1][0], pages[2][0]}[i]
+		h := sha256.New()
+		for _, k := range keys {
+			if k.extra.idle {
+				continue
+			}
+			label := k.Legend
+			switch label {
+			case "Tab":
+				label = "↑ Esc\nTab"
+			case "Backspace":
+				label = "↑ Del\nBackspace"
+			case "空格", "Space":
+				label = "⎵"
+			}
+			q := k.RectU
+			cap, home := 0, 0
+			if k.Layers != nil {
+				cap = 1
+			}
+			if k.extra.home {
+				home = 1
+			}
+			fmt.Fprintf(h, "%g,%g,%g,%g:%s%d%d\n", q[0], q[1], q[2], q[3], label, cap, home)
+		}
+		if got := fmt.Sprintf("%x", h.Sum(nil)); got != want {
+			t.Errorf("board %s changed: %s", trayBoards[i], got)
+		}
+	}
+}
+
+func attachFour(t *testing.T, a *ui) {
+	t.Helper()
+	v, err := newTrayView(filepath.Join("..", "..", ".."), a.s.Board.LayoutID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.nativeCN = v
+	a.o.TrayPreview = true
+	a.o.Preview = true
+	v.selectBoard(0, 0)
+	a.sizeFour(rect{0, 0, 1920, 1080})
+	a.fourGeometry()
+}
+func findFour(t *testing.T, a *ui, label string) string {
+	t.Helper()
+	for _, k := range a.nativeCN.spec.Keys {
+		if label == k.Legend || label == k.ID || k.Layers["bottomLeft"].Legend == label {
+			return k.ID
+		}
+	}
+	t.Fatalf("missing %s", label)
+	return ""
+}
+func TestFourBoardSwitchAndActions(t *testing.T) {
+	a := nativeCNFixture(t)
+	attachFour(t, a)
+	f := a.nativeCN.four
+	tap := func(s string) { nativeTap(t, a, findFour(t, a, s)) }
+	swipe := func(s string, dir int32) {
+		x, y := nativePoint(t, a, findFour(t, a, s))
+		a.down(1, x, y)
+		a.up(1, x, y+dir*int32(f.unitY*.55))
+	}
+	output := func(s string) {
+		t.Helper()
+		if got := string(a.preview.editor.text); got != s {
+			t.Fatalf("got %q; want %q; %s", got, s, a.touchMessage)
+		}
+	}
+	tap("strip.a")
+	swipe("strip.b", -1)
+	tap("Shift")
+	tap("strip.c")
+	swipe("N03", -1)
+	swipe("N02", -1)
+	swipe("N07", -1)
+	swipe("N09", -1)
+	swipe("N17", 1)
+	output("aBC、，。¹₋")
+	tap("Shift")
+	tap("N10")
+	tap("strip.d")
+	tap("Shift")
+	tap("N10")
+	tap("strip.e")
+	output("aBC、，。¹₋“d”e")
+	tap("中文")
+	tap("strip.±")
+	tap("Shift Lock")
+	tap("q")
+	tap("q")
+	tap("Shift Lock")
+	tap("u")
+	tap("◌̈")
+	tap("◌̌")
+	output("aBC、，。¹₋“d”e±QQǚ")
+	tap("⌨")
+	tap("q")
+	tap("⇧")
+	tap("a")
+	swipe("2", 1)
+	tap("符")
+	tap("/")
+	tap("英")
+	tap("、")
+	output("aBC、，。¹₋“d”e±QQǚqA₂/、")
+	tap("返回")
+	swipe("N09", -1)
+	tap("⌨")
+	output("aBC、，。¹₋“d”e±QQǚqA₂/、、")
+	if f.mode != 0 || f.lang != 0 {
+		t.Fatal("wrong return language or page")
+	}
+	tap("N09")
+	raw := a.preview.snapshot.State.RawInput
+	if raw == "" {
+		t.Fatal("no composition", a.touchMessage)
+	}
+	tap("⌨")
+	tap("符")
+	tap("中")
+	tap("+")
+	if a.preview.snapshot.State.RawInput != raw {
+		t.Fatal("lost pending raw input")
+	}
+	swipe("返回", -1)
+	if a.preview.snapshot.State.RawInput != "" {
+		t.Fatal("Esc did not cancel")
+	}
+	tap("返回")
+	tap("⌨")
+	tap("←")
+	swipe("Backspace", -1)
+	output("aBC、，。¹₋“d”e±QQǚqA₂/、")
+}
+func TestFourLongPress(t *testing.T) {
+	a := nativeCNFixture(t)
+	attachFour(t, a)
+	nativeTap(t, a, findFour(t, a, "中文"))
+	nativeTap(t, a, findFour(t, a, "Shift"))
+	x, y := nativePoint(t, a, findFour(t, a, "="))
+	a.down(1, x, y)
+	g := a.nativeCN.contacts[1]
+	if g.delay != 460*time.Millisecond || len(g.popup) != 1 {
+		t.Fatal(g)
+	}
+	g.started = time.Now().Add(-time.Second)
+	b := a.nativePopupBox(g, 0)
+	a.up(1, (b.L+b.R)/2, (b.T+b.B)/2)
+	if string(a.preview.editor.text) != "±" {
+		t.Fatal("wrong popup")
+	}
+}
+func TestFourBoardDimensions(t *testing.T) {
+	a := nativeCNFixture(t)
+	attachFour(t, a)
+	w, h, _ := a.fourGeometry()
+	a.o.NativeCNWide = true
+	ww, hh, _ := a.fourGeometry()
+	if ww != 1920 || ww <= w || h != hh {
+		t.Fatal(w, h, ww, hh)
+	}
+	f := a.nativeCN.four
+	a.sizeFour(rect{0, 0, 680, 940})
+	w, h, _ = a.fourGeometry()
+	if w != 680 || f.mode != compact48 || len(a.nativeCN.spec.Keys) != 60 {
+		t.Fatal(w, h, f.mode)
+	}
+	a.sizeFour(rect{0, 0, 720, 940})
+	w, h, _ = a.fourGeometry()
+	if w != 720 || f.mode != wide56 || len(f.pages[0][0]) != 82+26 || len(f.pages[0][1]) != 82+20 {
+		t.Fatal(w, h, f.mode)
+	}
+}
+func TestFourTrayAndRender(t *testing.T) {
+	a, _ := trayFixture(t, true)
+	a.stopAutoFocus()
+	a.host, a.follow = nil, nil
+	a.o.InstalledTSF = false
+	attachFour(t, a)
+	defer a.nativeCN.fonts.close()
+	for i, label := range []string{"cn13", "en14a", "compact01", "symbols05", "symbols05en", "compact01en"} {
+		a.nativeCN.selectBoard([]int{0, 0, 1, 2, 2, 1}[i], []int{0, 1, 0, 0, 1, 1}[i])
+		if dir := os.Getenv("YIME_TEST_FOUR_RENDER"); dir != "" {
+			if !a.resize() {
+				t.Fatal("resize")
+			}
+			if err := a.screenshot(filepath.Join(dir, label+".png")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		nativeTap(t, a, findFour(t, a, "⌧"))
+		assertTrayVisibility(t, a, trayUserHidden)
+		a.trayCallback(0, trayIconID<<16|0x400)
+		assertTrayVisibility(t, a, trayVisible)
+	}
+}

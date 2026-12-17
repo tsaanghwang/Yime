@@ -206,7 +206,8 @@ func (c *Client) EditForAction(text, key string, extend bool, action uint64) err
 	}
 	if key != "" {
 		switch key {
-		case "Enter", "Tab", "Backspace", "Delete", "ArrowLeft", "ArrowRight", "Home", "End", "SelectAll":
+		case "Enter", "Tab", "Backspace", "Delete", "ArrowLeft", "ArrowRight", "Home", "End", "SelectAll",
+			"LineUp", "LineDown", "PairRound", "PairSquare", "PairBook", "PairSingle", "PairDouble", "PairASCII":
 		default:
 			return errors.New("unsupported TSF key")
 		}

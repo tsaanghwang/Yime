@@ -31,6 +31,8 @@ type options struct {
 	ScreenMM, ObservedMM                float64
 	Gutters, Smoke, CheckData           bool
 	Preview                             bool
+	TrayPreview                         bool
+	PaneOwner                           uint64
 	Host, HostSmoke                     bool
 	EnglishOnly, CheckPackage           bool
 	GeometryExplicit                    bool
@@ -68,6 +70,8 @@ func main() {
 	flag.IntVar(&o.PenRecontactMS, "pen-recontact-ms", 0, "preview trial: suppress rapid same-pen same-key recontact; 0 disables, maximum250ms")
 	flag.BoolVar(&o.NativeCN, "native-cn-phase1", false, "opt-in Win32 CN matrix for local preview or the isolated own TSF package")
 	flag.BoolVar(&o.NativeCNWide, "native-cn-wide", false, "stretch only the width of the native CN experiment")
+	flag.BoolVar(&o.TrayPreview, "tray-preview", false, "local native preview with its own notification icon")
+	flag.Uint64Var(&o.PaneOwner, "pane-test-owner", 0, "disposable input pane experiment window (local tray preview only)")
 	flag.Parse()
 	o.GeometryExplicit = hasGeometryOptions(flag.CommandLine)
 	if e := execute(o); e != nil {
@@ -90,7 +94,31 @@ func hasGeometryOptions(flags *flag.FlagSet) bool {
 	return explicit
 }
 
+// Set only for the standalone tray exercise. Double-clicking its executable
+// must stay in the in-memory preview, including on a PC with an installed TIP.
+var trayPreviewOnly string
+var installedFourPackage string
+
+func (o options) fourBoards() bool {
+	return o.TrayPreview || (o.NativeCN && installedFourPackage == "1")
+}
+
 func execute(o options) error {
+	if installedFourPackage == "1" && !o.CheckPackage && !o.CheckData {
+		if installedTSFOnly != "1" || installedNativeCNPackage != "1" || o.PaneOwner != 0 || o.TrayPreview {
+			return fmt.Errorf("invalid installed four-board package mode")
+		}
+		o.NativeCN = true
+	}
+	if trayPreviewOnly == "1" && !o.CheckPackage && !o.CheckData {
+		o.Preview, o.NativeCN, o.TrayPreview = true, true, true
+	}
+	if o.PaneOwner != 0 && !o.TrayPreview {
+		return fmt.Errorf("--pane-test-owner requires --tray-preview")
+	}
+	if o.TrayPreview && (!o.Preview || !o.NativeCN || o.Host || o.InstalledTSF || o.OwnTSFDemo || o.Shot != "" || o.InputTrace != "") {
+		return fmt.Errorf("--tray-preview requires isolated --preview --native-cn-phase1")
+	}
 	if o.NativeCNWide && !o.NativeCN {
 		return fmt.Errorf("--native-cn-wide requires --native-cn-phase1")
 	}

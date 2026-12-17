@@ -22,6 +22,9 @@ func (a *ui) displayPPM() float64 {
 func (a *ui) windowGeometry(ppm float64) (width, height, header int) {
 	header = a.top
 	if a.nativeCN != nil {
+		if a.nativeCN.four != nil {
+			return a.fourGeometry()
+		}
 		width = int(math.Ceil(18*tk.UnitMM*ppm)) + 2*a.border
 		if a.o.NativeCNWide {
 			width = a.nativeCN.workWidth
@@ -113,6 +116,11 @@ func (a *ui) displayChanged() {
 		}
 	}
 	a.cancel()
+	if a.nativeCN != nil && a.nativeCN.four != nil {
+		a.resize()
+		a.invalidate()
+		return
+	}
 	if a.fitScreen {
 		if err := a.fitCurrentScreen(); err != nil {
 			a.status = err.Error()

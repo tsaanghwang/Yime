@@ -1,0 +1,210 @@
+//go:build windows && (amd64 || arm64)
+
+package main
+
+import (
+	"strings"
+	"unicode/utf8"
+)
+
+func (a *ui) drawFour(dc uintptr, r rect) {
+	v, p := a.nativeCN, a.preview
+	f := v.four
+	fonts := &v.fonts
+	unit := min(f.unitX, f.unitY)
+	fonts.ensure(unit)
+	G("SetBkMode").Call(dc, 1)
+	fill(dc, r, nativeBGR(0x101416))
+	shift, _ := v.modifiers()
+	high := v.layer(shift, false) == "topLeft"
+	state := p.snapshot.State
+	header := rect{0, 0, r.R, int32(previewBand * f.unitY)}
+	fill(dc, header, nativeBGR(0x1c282b))
+	tag := header
+	tag.R = int32(3 * f.unitX)
+	name := []string{"中文盘 13", "英文盘 14A"}[f.lang]
+	if f.mode == compact48 {
+		name = "压缩主盘 01"
+	}
+	if f.mode == symbols48 {
+		name = "共用符号盘 05"
+	}
+	nativeDrawCaption(dc, name, tag, 0x8ae6cd, fonts.control, fonts.top)
+	tag.L = tag.R
+	tag.R = header.R
+	msg := p.editor.displaySpan(max(5, int(float64(tag.R-tag.L)/unit*1.55)))
+	if len(p.editor.text) == 0 && state.RawInput == "" {
+		msg = "在这里试按"
+	}
+	if a.o.InstalledTSF {
+		msg = "已连接当前输入区"
+		if p.fault || a.tsf == nil {
+			msg = "请选择音元拼音（56键触摸盘），并点入正文"
+		}
+	}
+	if state.RawInput != "" {
+		msg += "    " + state.RawInput
+	}
+	if a.touchMessage != "" {
+		msg = a.touchMessage
+	}
+	if a.host != nil && a.host.blocked {
+		msg = "提交未确认，请核对正文，点齿轮继续"
+	}
+	nativeDrawCaption(dc, msg, tag, 0xf2f6f8, fonts.center, fonts.control)
+	if f.mode != wide56 && state.RawInput == "" {
+		label := []string{"中文", "English"}[f.lang]
+		if high {
+			label += "   ·   Shift"
+		}
+		nativeDrawCaption(dc, label, f.box(1, 0, 8, 1), 0x99b4b7, fonts.control, fonts.top)
+	}
+	for i, k := range v.spec.Keys {
+		if k.extra.idle && state.RawInput != "" {
+			continue
+		}
+		b := nativeCapBox(a.nativeKeyBox(k), unit)
+		face, ink := uint32(0x23292d), uint32(0xf6f7fa)
+		if k.Layers != nil || k.Action.Value == "space" {
+			face = 0x353b40
+		}
+		if k.extra.idle {
+			face = 0x1f3032
+			ink = 0xbaf3df
+		}
+		switch k.Action.Value {
+		case "language", "symbols", "size", "settings":
+			face = 0x214e4b
+			ink = 0xaaffe7
+		case "levelLock":
+			if v.lock == "shiftLock" {
+				face = 0xb94b13
+			}
+		case "shiftLeft":
+			if high {
+				face = 0x426328
+			}
+		}
+		if k.Phase1 == "deferred" {
+			ink = 0x889095
+		}
+		for _, g := range v.contacts {
+			if g.key == i && !g.left {
+				face = 0x3c716d
+			}
+		}
+		nativeDrawCap(dc, b, face, unit)
+		if k.Layers != nil {
+			if f.mode == wide56 && !k.extra.idle {
+				lo, hi := b, b
+				lo.T = (b.B + b.T) / 2
+				hi.B = lo.T
+				hl, ll := fonts.control, fonts.center
+				if high {
+					hl, ll = ll, hl
+				}
+				if k.extra.up.Kind != "" {
+					right := b
+					right.L = b.L + (b.R-b.L)*63/100
+					hi.R = right.L
+					up := right
+					up.B = hi.B
+					s := "↑"
+					if k.extra.down.Kind != "" {
+						s += k.extra.up.Value
+						lo.R = right.L
+						if k.Layers["bottomLeft"].Action.Kind == "encode" {
+							ll = fonts.control
+							lo.R += int32(unit * .05)
+						}
+						right.T = lo.T
+						nativeDrawCaption(dc, "↓"+k.extra.down.Value, right, 0x7dd3fc, fonts.top, fonts.top)
+					}
+					nativeDrawCaption(dc, s, up, 0xffce77, fonts.top, fonts.top)
+				}
+				nativeDrawCaption(dc, k.Layers["topLeft"].Legend, hi, 0xb2ff59, hl, fonts.top)
+				nativeDrawCaption(dc, k.Layers["bottomLeft"].Legend, lo, ink, ll, fonts.control)
+				if k.extra.home {
+					line := rect{b.L + (b.R-b.L)/3, b.B - max(3, int32(unit*.05)), b.R - (b.R-b.L)/3, b.B - 1}
+					fill(dc, line, nativeBGR(0xcbd4d6))
+				}
+			} else {
+				l := k.Layers[v.layer(shift, false)]
+				font := fonts.center
+				if utf8.RuneCountInString(l.Legend) > 2 || k.extra.idle {
+					font = fonts.control
+				}
+				if high && l.Legend != k.Layers["bottomLeft"].Legend {
+					ink = 0xb2ff59
+				}
+				if f.mode == symbols48 && f.lang == 0 && strings.Contains(k.Legend, "\n") {
+					ink = 0x9eebdb
+				}
+				nativeDrawCaption(dc, l.Legend, b, ink, font, fonts.top)
+			}
+			continue
+		}
+		label := k.Legend
+		font := fonts.control
+		if label == "Page Down" || label == "Page Up" {
+			nativeDrawCaptionBlock(dc, strings.Replace(label, " ", "\n", 1), b, ink, fonts.top, a.font, true)
+			continue
+		}
+		if f.mode == wide56 && k.extra.up.Kind != "" {
+			hint := b
+			hint.B = (b.B + b.T) / 2
+			b.T = hint.B
+			s := "↑ Esc"
+			if k.Action.Value == "backspace" {
+				s = "↑ Del"
+			}
+			nativeDrawCaption(dc, s, hint, 0xffce77, fonts.top, a.font)
+		}
+		if label == "⌧" {
+			label = "×"
+			font = fonts.center
+		}
+		if label == "⌨" {
+			drawKeyboardSymbol(dc, b, ink)
+			continue
+		}
+		if label == "⋯" {
+			label = "…"
+		}
+		if label == "⚙" {
+			font = fonts.center
+		}
+		nativeDrawCaption(dc, label, b, ink, font, fonts.top)
+	}
+	for i, c := range state.Candidates {
+		b := a.nativeCandidateBox(i, len(state.Candidates))
+		fill(dc, rect{b.L + 1, b.T + 1, b.R - 1, b.B - 1}, nativeBGR(0x254744))
+		fonts.drawCandidate(dc, c.Text, b, b.B-b.T)
+	}
+	for _, g := range v.contacts {
+		if !g.popupReady() || g.stamp != p.stamp() {
+			continue
+		}
+		for i, item := range g.popup {
+			b := a.nativePopupBox(g, i)
+			fill(dc, rect{b.L + 1, b.T + 1, b.R - 1, b.B - 1}, nativeBGR(0x53716e))
+			nativeDrawCaption(dc, item.Value, b, 0xffffff, fonts.center, fonts.control)
+		}
+	}
+}
+
+// A small keyboard pictogram stays legible even on a half-unit control.
+func drawKeyboardSymbol(dc uintptr, box rect, color uint32) {
+	cx, cy := (box.L+box.R)/2, (box.T+box.B)/2
+	u := max(1, min(box.R-box.L, box.B-box.T)/14)
+	line := func(x, y, x2, y2 int32) { fill(dc, rect{cx + x*u, cy + y*u, cx + x2*u, cy + y2*u}, nativeBGR(color)) }
+	line(-6, -4, 6, -3)
+	line(-6, 3, 6, 4)
+	line(-6, -3, -5, 3)
+	line(5, -3, 6, 3)
+	for x := int32(-4); x <= 4; x += 2 {
+		line(x, -2, x+1, -1)
+		line(x, 0, x+1, 1)
+	}
+	line(-3, 2, 3, 3)
+}

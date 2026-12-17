@@ -187,6 +187,7 @@ struct SessionIdentity {
     }
 };
 struct Lease {
+    WCHAR closing = 0;
     ComPtr<ITfThreadMgr> manager;
     ComPtr<ITfDocumentMgr> document;
     ComPtr<ITfContext> context;
@@ -278,6 +279,56 @@ HRESULT step(ITfRange* range, TfEditCookie cookie, int direction, td::Recorder* 
     return hr;
 }
 
+std::wstring_view pairMarks(std::string_view key) noexcept {
+    if (key == "PairRound") return L"（）";
+    if (key == "PairSquare") return L"【】";
+    if (key == "PairBook") return L"《》";
+    if (key == "PairSingle") return L"‘’";
+    if (key == "PairDouble") return L"“”";
+    if (key == "PairASCII") return L"()";
+    return {};
+}
+
+// Navigate hard line breaks only. Read a bounded neighborhood inside this
+// edit session. No host text is returned to the frontend or diagnostics.
+HRESULT moveLine(ITfRange* caret, TfEditCookie cookie, bool up) noexcept {
+    ComPtr<ITfRange> span;
+    HRESULT hr = caret->Clone(&span);
+    if (hr != S_OK || !span) return E_FAIL;
+    LONG left = 0, right = 0;
+    if (span->ShiftStart(cookie, -2048, &left, nullptr) != S_OK || left > 0 || left < -2048 ||
+        span->ShiftEnd(cookie, 2048, &right, nullptr) != S_OK || right < 0 || right > 2048) return E_FAIL;
+    WCHAR buf[4096]; ULONG count = 0;
+    if (span->GetText(cookie, 0, buf, 4096, &count) != S_OK || count != ULONG(right-left)) return E_FAIL;
+    auto newline = [&](LONG i){return buf[i] == L'\r' || buf[i] == L'\n';};
+    const LONG at = -left, size = LONG(count);
+    LONG start = at, end = at;
+    while (start && !newline(start-1)) --start;
+    const LONG column = at-start;
+    if (up) {
+        if (!start) return S_OK;
+        end = start-1;
+        if (end && buf[end] == L'\n' && buf[end-1] == L'\r') --end;
+        start = end;
+        while (start && !newline(start-1)) --start;
+        if (!start && left == -2048) return S_OK;
+    } else {
+        while (end<size && !newline(end)) ++end;
+        if (end==size) return S_OK;
+        start=end+1;
+        if (start<size && buf[end]==L'\r' && buf[start]==L'\n') ++start;
+        end=start;
+        while (end<size && !newline(end)) ++end;
+        if (end==size && right==2048 && start+column>=size) return S_OK;
+    }
+    LONG target = (std::min)(start+column,end);
+    if (target>0 && target<size && IS_LOW_SURROGATE(buf[target]) && IS_HIGH_SURROGATE(buf[target-1])) --target;
+    LONG moved=0;
+    hr = up ? caret->ShiftStart(cookie,target-at,&moved,nullptr) : caret->ShiftEnd(cookie,target-at,&moved,nullptr);
+    if (hr!=S_OK || moved!=target-at) return E_FAIL;
+    return caret->Collapse(cookie,up ? TF_ANCHOR_START : TF_ANCHOR_END);
+}
+
 class Edit final : public ITfEditSession {
 public:
     Edit(std::shared_ptr<Lease> lease, std::wstring text, std::string key, bool extend)
@@ -308,11 +359,13 @@ private:
     HRESULT apply(TfEditCookie cookie) noexcept {
         auto* context = lease_->context.Get();
         auto* diagnostic = &lease_->diagnostic;
-        if (!text_.empty()) {
+        const auto pair = pairMarks(key_);
+        if (pair.empty() && text_.empty() && key_!="Backspace") lease_->closing = 0;
+        auto commit = [&](const std::wstring& value, bool inside) {
             using namespace yime::experiment;
             // Resolve the live selection at the host's insertion point. No
             // document snapshot or classification of the focused widget.
-            return CommitConfirmedText(context, cookie, text_, InsertedRange::Required,
+            return CommitConfirmedText(context, cookie, value, InsertedRange::Required,
                 [&] { return lease_->valid(diagnostic); },
                 [&](CommitStep step, HRESULT result) {
                     switch (step) {
@@ -325,8 +378,9 @@ private:
                     case CommitStep::Select:
                         observe(diagnostic, {td::Stage::SetSelection, result, true, 1, 0, 0, TF_AE_NONE}); break;
                     }
-                });
-        }
+                }, inside);
+        };
+        if (!text_.empty()) return commit(text_,false);
         TF_SELECTION selection{}; ULONG fetched = 0;
         HRESULT hr = context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &fetched);
         observe(diagnostic, {td::Stage::GetSelection, hr, true, 1, selection.range != nullptr, fetched,
@@ -352,6 +406,38 @@ private:
         };
         BOOL empty = FALSE; hr = range->IsEmpty(cookie, &empty);
         observe(diagnostic, {td::Stage::IsEmpty, hr, true, 0, 0, 0, 0, empty}); if (hr != S_OK) return FAILED(hr) ? hr : E_UNEXPECTED;
+        if (!pair.empty()) {
+            if (selection.style.fInterimChar) return E_ABORT;
+            ComPtr<ITfRange> probe;
+            if (clone(range.Get(), &probe)!=S_OK || !probe) return E_FAIL;
+            if (empty && lease_->closing==pair[1]) {
+                LONG moved=0; WCHAR next=0; ULONG count=0;
+                if (probe->ShiftEnd(cookie,1,&moved,nullptr)!=S_OK) return E_FAIL;
+                if (moved==1 && probe->GetText(cookie,0,&next,1,&count)==S_OK && count==1 && next==pair[1]) {
+                    lease_->closing=0;
+                    if (collapse(probe.Get(),TF_ANCHOR_END)!=S_OK) return E_FAIL;
+                    return select(probe.Get(),TF_AE_NONE);
+                }
+            }
+            try {
+                std::wstring value(1,pair[0]);
+                if (!empty) {
+                    WCHAR selected[4096]; ULONG count=0; BOOL complete=FALSE;
+                    if (probe->GetText(cookie,TF_TF_MOVESTART,selected,4096,&count)!=S_OK || !count ||
+                        count>4096 || probe->IsEmpty(cookie,&complete)!=S_OK || !complete) return E_FAIL;
+                    value.append(selected,count);
+                }
+                value.push_back(pair[1]);
+                hr=commit(value,true);
+                if (hr==S_OK) lease_->closing=pair[1];
+                return hr;
+            } catch (...) {return E_OUTOFMEMORY;}
+        }
+        if (key_=="LineUp" || key_=="LineDown") {
+            if (collapse(range.Get(),selection.style.ase==TF_AE_START?TF_ANCHOR_START:TF_ANCHOR_END)!=S_OK) return E_FAIL;
+            if (moveLine(range.Get(),cookie,key_=="LineUp")!=S_OK) return E_FAIL;
+            return select(range.Get(),TF_AE_NONE);
+        }
         if (key_ == "SelectAll") {
             ComPtr<ITfRange> start, end;
             hr = context->GetStart(cookie, &start); if (FAILED(hr)) return hr;
@@ -480,7 +566,10 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
     ~Impl() {
         eligibility->alive = false;
         invalidate(); closePipe();
-        if (window) { KillTimer(window, 1); DestroyWindow(window); }
+        if (window) {
+            RemovePropW(window, YIME_TOUCH_FRONTEND_PREFIX_W L"TrayFocus");
+            KillTimer(window, 1); DestroyWindow(window);
+        }
         if (module) UnregisterClassW(L"Yime18uFrontendThread.v1", module);
         if (io.hEvent) CloseHandle(io.hEvent);
         YimeModuleRelease();
@@ -517,6 +606,14 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         if (message == WM_NCDESTROY) SetWindowLongPtrW(h, GWLP_USERDATA, 0);
         return DefWindowProcW(h, message, w, l);
     }
+    // A display hint on our own message window only. It grants no editing
+    // capability. All document/profile checks remain inside the TSF route.
+    void publishTrayFocus() noexcept {
+        if (!window) return;
+        const bool active = eligibility->alive && eligibility->keyFocused && eligibility->threadFocused;
+        SetPropW(window, YIME_TOUCH_FRONTEND_PREFIX_W L"TrayFocus",
+            reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(active ? 1 : 2)));
+    }
     void start() {
         require(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
             reinterpret_cast<LPCWSTR>(&Proc), &module) != FALSE);
@@ -525,6 +622,7 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         window = CreateWindowExW(0, cls.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, module, this);
         require(window && SetTimer(window, 1, 10, nullptr));
         listen();
+        publishTrayFocus();
     }
     void resetIO() { require(!pending); ResetEvent(io.hEvent); io.Internal = io.InternalHigh = 0; io.Offset = io.OffsetHigh = 0; }
     void listen() {
@@ -632,7 +730,8 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         std::wstring content;
         if (!text.empty()) { require(!extend); content = wide(text); }
         else {
-            require(key == "Enter" || key == "Tab" || key == "Backspace" || key == "Delete" || key == "ArrowLeft" || key == "ArrowRight" || key == "Home" || key == "End" || key == "SelectAll");
+            require(key == "Enter" || key == "Tab" || key == "Backspace" || key == "Delete" || key == "ArrowLeft" || key == "ArrowRight" || key == "Home" || key == "End" || key == "SelectAll" ||
+                key=="LineUp" || key=="LineDown" || !pairMarks(key).empty());
             require(!extend || key == "ArrowLeft" || key == "ArrowRight" || key == "Home" || key == "End");
             if (key == "Enter") content = L"\r\n";
             if (key == "Tab") content = L"\t";
@@ -723,13 +822,19 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
 TouchFrontendEndpoint::TouchFrontendEndpoint(ITfThreadMgr* manager, TfClientId client,
     REFCLSID clsid, REFGUID profile, bool keyFocused)
     : impl_(std::make_shared<Impl>(manager, client, clsid, profile, keyFocused)) { impl_->start(); }
-TouchFrontendEndpoint::~TouchFrontendEndpoint() { impl_->eligibility->alive = false; impl_->invalidate(); }
+TouchFrontendEndpoint::~TouchFrontendEndpoint() {
+    impl_->eligibility->alive = false;
+    impl_->publishTrayFocus();
+    impl_->invalidate();
+}
 void TouchFrontendEndpoint::Invalidate() noexcept { impl_->invalidate(); }
 void TouchFrontendEndpoint::SetKeyFocus(bool focused) noexcept {
     impl_->eligibility->keyFocused = focused;
+    impl_->publishTrayFocus();
     if (!focused) impl_->invalidate();
 }
 void TouchFrontendEndpoint::SetThreadFocus(bool focused) noexcept {
     impl_->eligibility->threadFocused = focused;
+    impl_->publishTrayFocus();
     impl_->invalidate();
 }

@@ -1,0 +1,34 @@
+[host]
+86610718 framework.create hr=00000000 value=-1 edit_focused=1
+86610734 framework.advise hr=00000000 value=-1 edit_focused=1
+86610734 winrt.get hr=00000000 value=-1 edit_focused=1
+86610734 winrt.control hr=00000000 value=1 edit_focused=1
+86610734 winrt.listen hr=00000000 value=-1 edit_focused=1
+86610734 profile.query hr=00000000 value=-1 edit_focused=1
+86610734 winrt.rect hr=00000000 value=0 edit_focused=1
+86610734 winrt.visible hr=00000000 value=0 edit_focused=1
+86610734 start hr=00000000 value=0 edit_focused=1
+86610843 location hr=00000000 value=0 edit_focused=1
+86610843 profile={B3C4D5E6-F7A8-9B0C-1D2E-3F4A5B6C7D8E}
+86612734 TryShow hr=00000000 value=1 edit_focused=1
+86617546 TryHide hr=00000000 value=1 edit_focused=1
+86621328 final.location hr=00000000 value=0 edit_focused=1
+86621328 show.callbacks hr=00000000 value=0 edit_focused=1
+86621328 hide.callbacks hr=00000000 value=0 edit_focused=1
+
+[observer]
+86610687 framework.create hr=00000000 value=-1 edit_focused=0
+86610687 framework.advise hr=00000000 value=-1 edit_focused=0
+86610687 winrt.get hr=00000000 value=-1 edit_focused=0
+86610687 winrt.control hr=00000000 value=1 edit_focused=0
+86610687 winrt.listen hr=00000000 value=-1 edit_focused=0
+86610687 cross.create hr=00000000 value=-1 edit_focused=0
+86610687 cross.advise hr=80070005 value=-1 edit_focused=0
+86610687 winrt.rect hr=00000000 value=0 edit_focused=0
+86610687 winrt.visible hr=00000000 value=0 edit_focused=0
+86610687 start hr=00000000 value=0 edit_focused=0
+86610781 location hr=00000000 value=0 edit_focused=1
+86615718 TryHide hr=00000000 value=1 edit_focused=1
+86621265 final.location hr=00000000 value=0 edit_focused=1
+86621265 show.callbacks hr=00000000 value=0 edit_focused=1
+86621265 hide.callbacks hr=00000000 value=0 edit_focused=1

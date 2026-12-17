@@ -21,6 +21,9 @@ NATIVE_CN_MATRIX = (
     'docs/testing/touch-keyboard/2026-12-13/yime-touch-keyboard-layout-cn-custom-matrix.json',
     'docs/testing/touch-keyboard/2026-12-13/yime-touch-keyboard-cn-phase1-contract.json',
 )
+TRAY_LAYOUTS = tuple('go-backend/cmd/yime-touch-keyboard/fourboards/' + name + '.json'
+                     for name in ('CN55-13-punctuation-swipe', 'EN55-14A-56-keys',
+                                  'Compact-01-48-keys', 'Compact-05-shared-symbols', 'popup'))
 LAUNCHERS = {
     'Start Keyboard.cmd': '',
     'Start Main Area.cmd': '',
@@ -89,7 +92,11 @@ ARM64 包仅交叉构建。未修改已安装输入法、默认输入法或用�
 
 
 def build(output: Path, arch: str, data: Path, installed_tsf=False, native_cn_candidate=False,
-          cn55_identity=False):
+          cn55_identity=False, tray_preview=False, installed_four=False):
+    if installed_four and (not installed_tsf or native_cn_candidate or cn55_identity or tray_preview or arch!='amd64'):
+        raise ValueError('Four-board installation requires the matching x64 installed TSF product')
+    if tray_preview and not (installed_tsf and native_cn_candidate and cn55_identity):
+        raise ValueError('Tray preview requires the isolated native CN55 resource set')
     if cn55_identity and not native_cn_candidate:
         raise ValueError('CN55 identity may only be used in a non-installable native CN preflight')
     if native_cn_candidate and (not installed_tsf or (arch != 'amd64' and not cn55_identity)):
@@ -114,11 +121,18 @@ def build(output: Path, arch: str, data: Path, installed_tsf=False, native_cn_ca
         guide = ROOT / 'prototypes/touch-terminal/desktop/INSTALLED_TSF.zh-CN.md'
         shutil.copyfile(guide, output / 'USER_GUIDE.zh-CN.md')
         (output / 'README.txt').write_text('18u installed TSF frontend candidate. Install the matching complete package first.\nStart Installed Touch Keyboard.cmd requires its own installation descriptor and active 18u profile.\nStart Local Preview.cmd stays inside the keyboard window. No SendInput fallback.\nSee USER_GUIDE.zh-CN.md. Not physical or ordinary-application acceptance evidence.\n', encoding='utf-8')
-    if native_cn_candidate:
-        for path in NATIVE_CN_MATRIX:
+    if installed_four or native_cn_candidate:
+        for path in (TRAY_LAYOUTS if tray_preview or installed_four else NATIVE_CN_MATRIX):
             dest = output / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / path, dest)
+    if installed_four:
+        (output / 'Start Installed Touch Keyboard.cmd').write_bytes(b'@echo off\r\nstart "" /d "%~dp0" "%~dp0YimeTouchKeyboard.exe" --key-sound click\r\n')
+        (output / 'Start Local Preview.cmd').write_bytes(b'@echo off\r\nstart "" /d "%~dp0" "%~dp0YimeTouchKeyboard.exe" --preview\r\n')
+        guide = ROOT / 'prototypes/touch-terminal/desktop/INSTALLED_FOUR.zh-CN.md'
+        for name in ('README.txt','USER_GUIDE.zh-CN.md'):
+            shutil.copyfile(guide, output / name)
+    if native_cn_candidate:
         # This artifact is not an installer and deliberately supplies no
         # registered launcher until a separate product identity is verified.
         (output / 'Start Installed Touch Keyboard.cmd').unlink()
@@ -128,6 +142,23 @@ def build(output: Path, arch: str, data: Path, installed_tsf=False, native_cn_ca
             'No installer, registration, or approved live host entry is included.\n'
             'Never copy over a registered installation. Use the local preview or package check only.\n', encoding='utf-8')
         shutil.copyfile(output / 'README.txt', output / 'USER_GUIDE.zh-CN.md')
+    if tray_preview:
+        guide = (
+            '音元拼音（56键触摸盘） · 双图标试用版\n\n'
+            '解压整个目录后双击 YimeTouchKeyboard.exe。首次加载词典需要几秒。\n'
+            '中文盘 13 / 英文盘 14A。点底行语言键切换，点右上角键盘图标进入压缩主盘 01。\n'
+            '压缩盘点「符」进入共用符号盘 05，点「返回」回主盘，点底行键盘图标恢复大盘。\n'
+            '点齿轮切换大盘横向扩展或压缩盘放大。默认按系统报告的尺寸估算，窄屏自动切到压缩盘。\n'
+            '上方试写栏只显示本地内容。中文组码后可点候选或按空格确认，切盘保留组码。\n'
+            '大盘空闲候选区可点英文字母或扩展符号。支持 Shift、上下滑、成对标点和长按滑选。\n'
+            '上滑 Tab、符或返回取消组码，上滑退格向右删除。Ctrl、Alt、表情和语音为预留键。\n\n'
+            'Windows 的触摸键盘按钮由系统管理。音元键盘在通知区域增加独立的绿色键盘图标，可能在隐藏图标中。\n'
+            '盘面右上角退出键收起到托盘。单击绿色图标、按可用的 Ctrl+Alt+K 或再次启动可恢复。\n'
+            '右击图标选择“彻底退出触摸键盘”结束进程。\n\n'
+            '本包只在本地窗口内试按，不能向其他应用写入，不安装输入法，不接管系统键盘。\n'
+        )
+        for name in ('README.txt', 'USER_GUIDE.zh-CN.md'):
+            (output / name).write_text(guide, encoding='utf-8')
     git = ['git', '-c', 'core.fsmonitor=false']
     head = subprocess.check_output(git+['rev-parse','HEAD'], cwd=ROOT, text=True).strip()
     dirty = bool(subprocess.check_output(git+['status','--porcelain'], cwd=ROOT, text=True).strip())
@@ -140,8 +171,12 @@ def build(output: Path, arch: str, data: Path, installed_tsf=False, native_cn_ca
     resource_file.write_text(json.dumps(resources, ensure_ascii=False, indent=2)+'\n', encoding='utf-8', newline='\n')
     exe = output/'YimeTouchKeyboard.exe'
     extra = ' -X main.installedTSFOnly=1' if installed_tsf else ''
+    if installed_four:
+        extra += ' -X main.installedFourPackage=1 -X main.installedNativeCNPackage=1'
     if native_cn_candidate:
         extra += ' -X main.installedNativeCNPackage=1'
+    if tray_preview:
+        extra += ' -X main.trayPreviewOnly=1'
     tags = ['-tags=yime_cn55_acceptance'] if cn55_identity else []
     subprocess.run(['go','build','-trimpath',*tags,f'-ldflags=-H=windowsgui -X main.portableResourcesSHA256={digest(resource_file)}{extra}',
                     '-o',str(exe),'./cmd/yime-touch-keyboard'], cwd=ROOT/'go-backend', env=env, check=True)
@@ -199,6 +234,16 @@ def build(output: Path, arch: str, data: Path, installed_tsf=False, native_cn_ca
                         frontendProtocol={'version': 2, 'pipePrefix': identity['frontend_pipe_prefix']},
                         packageProduct=identity['package_product'],
                         liveInstallationApproved=False)
+    if tray_preview:
+        manifest.update(scope='native-cn55-local-tray-preview', defaultLauncher='YimeTouchKeyboard.exe',
+                        defaultMode='local-tray-preview')
+    if tray_preview or installed_four:
+        manifest.pop('touchScreenView',None)
+        manifest.update(externalInput=installed_four, trayIcon=True, defaultProfile=None,
+                        mainKeyCount=82, defaultWindowSizing='physical-auto',
+                        nativeCNBoard={'widthU': 18, 'heightU': 5.5, 'keyCount': 82, 'characterKeys': 56},
+                        compactBoard={'widthU': 10, 'heightU': 7, 'keyCount': 60, 'characterKeys': 48},
+                        layouts=list(TRAY_LAYOUTS[:4]), popupMap=TRAY_LAYOUTS[4])
     (output/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf-8',newline='\n')
     print(output)
     print('Executable SHA-256:',digest(exe))
@@ -212,5 +257,7 @@ if __name__ == '__main__':
     parser.add_argument('--installed-tsf',action='store_true',help='build the independent installed TSF frontend, no SendInput entry')
     parser.add_argument('--native-cn-candidate',action='store_true',help='build an offline-only x64 registered-frontend preflight candidate')
     parser.add_argument('--cn55-identity',action='store_true',help='use separate compile-time CN55 identity; still no installer or registration')
+    parser.add_argument('--tray-preview',action='store_true',help='standalone CN55 tray preview, never sends host input')
+    parser.add_argument('--installed-four',action='store_true',help='package the four layouts for the dedicated installed x64 TSF frontend')
     args=parser.parse_args()
-    build(args.output_dir,args.arch,args.data_dir,args.installed_tsf,args.native_cn_candidate,args.cn55_identity)
+    build(args.output_dir,args.arch,args.data_dir,args.installed_tsf,args.native_cn_candidate,args.cn55_identity,args.tray_preview,args.installed_four)
