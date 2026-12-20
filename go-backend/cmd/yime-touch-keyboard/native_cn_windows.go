@@ -32,6 +32,7 @@ type nativeCNContract struct {
 	LockKeyTransitions map[string]map[string]string
 }
 type nativeCNContact struct {
+	consumed       bool // A repeat or cancellation owns UP, including any late swipe.
 	grid           *candidateGrid
 	startRow       float64
 	toggle         bool
@@ -174,6 +175,10 @@ func (a *ui) nativeCandidateBox(i, count int) rect {
 }
 func (a *ui) nativeDown(id uint32, x, y int32) {
 	v := a.nativeCN
+	if h := a.hold; h != nil {
+		h.g.consumed = true
+		a.stopHold()
+	}
 	if a.edits.trace != nil {
 		switch {
 		case a.hostBusy:
@@ -274,6 +279,7 @@ func (a *ui) nativeDown(id uint32, x, y int32) {
 			}
 		}
 		v.contacts[id] = g
+		a.armHold(id, g, k)
 		a.invalidate()
 		return
 	}
@@ -304,6 +310,10 @@ func (a *ui) nativeMove(id uint32, x, y int32) {
 			if math.Hypot(float64(x-g.x), float64(y-g.y)) > .32*float64(g.area.B-g.area.T) {
 				g.moved = true
 			}
+			if a.hold != nil && a.hold.g == g && (g.moved || !inside(g.area, x, y)) {
+				g.moved = true // Only a pre-repeat, valid slide can still fire.
+				a.stopHold()
+			}
 			return
 		}
 		if !inside(g.area, x, y) || g.candidate >= 0 && math.Hypot(float64(x-g.x), float64(y-g.y)) > 7 {
@@ -312,6 +322,18 @@ func (a *ui) nativeMove(id uint32, x, y int32) {
 	}
 }
 func (a *ui) nativeUp(id uint32, x, y int32) {
+	// This also runs inside the host IPC message pump. Never drop the
+	// release of a held key merely because a status/key request is busy.
+	if g := a.nativeCN.contacts[id]; g != nil {
+		if a.hold != nil && a.hold.g == g {
+			a.stopHold()
+		}
+		if g.consumed || a.hostBusy {
+			delete(a.nativeCN.contacts, id)
+			a.invalidate()
+			return
+		}
+	}
 	if f := a.nativeCN.four; f != nil && f.drag != nil {
 		if f.drag.id == id {
 			f.moveWindow(a.h, x, y)

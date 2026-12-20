@@ -44,6 +44,9 @@ func (a *ui) sendEdit(text, key string, extend bool) error {
 }
 
 func (a *ui) sendKey(key string) error {
+	if h := a.sendingHold; h != nil {
+		return a.sendHeldKey(h, key)
+	}
 	if c, ok := a.tsf.(*tsffrontend.Client); ok && a.edits.trace != nil {
 		return c.KeyForAction(key, a.edits.action)
 	}

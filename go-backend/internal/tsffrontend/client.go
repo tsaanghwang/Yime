@@ -29,6 +29,7 @@ var (
 	ErrKeyExpired      = errors.New("应用暂时没有响应，按键未送达")
 	ErrKeyModifierHeld = errors.New("实体键盘的修饰键被按住，按键未送达")
 	ErrKeyNotSent      = errors.New("系统没有接受这次按键，按键未送达")
+	ErrHoldStopped     = errors.New("本次长按已停止")
 )
 
 // KeySettledError ends a session whose host-key outcome is known. Delivered
@@ -57,7 +58,7 @@ func HostKey(key string) bool {
 
 // ConfirmedNoOp matches only the operation for which no write was issued.
 func ConfirmedNoOp(key string, err error) bool {
-	if HostKey(key) && (err == ErrKeyExpired || err == ErrKeyModifierHeld || err == ErrKeyNotSent) {
+	if HostKey(key) && (err == ErrKeyExpired || err == ErrKeyModifierHeld || err == ErrKeyNotSent || err == ErrHoldStopped) {
 		return true
 	}
 	switch key {
@@ -199,6 +200,10 @@ func (c *Client) call(operation string, fields map[string]any, outcome string, a
 				noOp = ErrKeyModifierHeld
 			case "key-not-sent":
 				noOp = ErrKeyNotSent
+			case "hold-stopped":
+				if fields["hold"] != nil {
+					noOp = ErrHoldStopped
+				}
 			}
 		}
 		switch {
@@ -335,6 +340,20 @@ func (c *Client) KeyForAction(key string, action uint64) error {
 		return errors.New("unsupported host key")
 	}
 	return c.call("key", map[string]any{"key": key}, "delivered", action)
+}
+
+// HeldKey adds a revocable contact to the existing key request. It never
+// downgrades to an ordinary tap, even if the host is an older version.
+func (c *Client) HeldKey(key string, window, token, started, action uint64) error {
+	switch key {
+	case "Backspace", "ArrowLeft", "ArrowRight", "LineUp", "LineDown":
+	default:
+		return errors.New("unsupported repeat key")
+	}
+	if window == 0 || token == 0 || started == 0 {
+		return errors.New("invalid repeat contact")
+	}
+	return c.call("key", map[string]any{"key": key, "holdWindow": window, "hold": token, "holdStart": started}, "delivered", action)
 }
 func (c *Client) Close() error {
 	c.mu.Lock()

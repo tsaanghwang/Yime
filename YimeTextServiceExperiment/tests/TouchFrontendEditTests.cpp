@@ -1262,6 +1262,29 @@ struct KeyFixture : DispatcherFixture {
         return m.text==L"keep" && m.writeCalls==0 && m.selections==0 && context.requestCalls==0 && !context.pending;
     }
 };
+void heldKeysRequireLiveContact() {
+    check(interruptsHold(WM_POINTERDOWN) && interruptsHold(WM_TOUCH) && interruptsHold(WM_LBUTTONDOWN) &&
+          !interruptsHold(WM_KEYDOWN) && !interruptsHold(WM_MOUSEMOVE), "only a host pointer action interrupts");
+    KeyFixture f;
+    static bool live;
+    f.endpoint->keys.live=[](const HoldContact& h,HANDLE,HHOOK) noexcept {
+        return live && h.token==4 && h.started==42 && h.window==reinterpret_cast<HWND>(uintptr_t(37));
+    };
+    auto repeat=[&]{ f.send("key",{{"key","Backspace"},{"holdWindow",37u},{"hold",4u},{"holdStart",42u}}); };
+    live=false;repeat();f.expect(HoldStopped,true,2);
+    check(keyWorld.sends.empty(),"released before host dispatch");
+    live=true;repeat();live=false;
+    check(f.take(VK_BACK,true) && f.take(VK_BACK,false),"release before key pickup vetoes the pair");
+    f.endpoint->tick();f.expect(HoldStopped,true,3);
+    live=true;repeat();
+    check(!f.take(VK_BACK,true),"active repeat");
+    live=false;
+    check(!f.take(VK_BACK,false),"UP follows its accepted DOWN");
+    f.endpoint->tick();f.expect("delivered",true,4);
+    f.key();check(!f.take(VK_LEFT,true) && !f.take(VK_LEFT,false),"ordinary tap still works");
+    f.endpoint->tick();f.expect("delivered",true,5);
+    check(f.untouched(),"held keys do not mutate text through another route");
+}
 void hostKeysAreDeliveredOnlyAsKeys() {
     struct Name { const char* name; WORD vk; };
     const Name names[]{{"ArrowLeft",VK_LEFT},{"ArrowRight",VK_RIGHT},{"LineUp",VK_UP},
@@ -1414,6 +1437,7 @@ int main() {
         pendingDiagnosticPollsStayQuietUntilRejection();rejectedEditDoesNotInheritPreviousDiagnosticResult();
         diagnosticEnvironmentRequiresExactOptIn();diagnosticBudgetIsSharedAndFailureSafe();
         actualDispatcherV2Contract();dispatcherStaleIdentityAndNoRevival();dispatcherUnknownAndEligibility();
+        heldKeysRequireLiveContact();
         hostKeysAreDeliveredOnlyAsKeys();hostKeysAreWithheldWhenNoLongerValid();hostKeyOutcomeIsUnknownUnlessObserved();
         check(moduleRefs==0,"module lifetime leak");
         std::cout<<"PASS frontend edits: memory TSF, actual profile/thread eligibility queries, actual v2 dispatcher/status/epochs, "

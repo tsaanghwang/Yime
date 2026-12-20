@@ -119,6 +119,8 @@ type ui struct {
 	showGlyphs          bool
 	host                *deliveryGate
 	hostBusy            bool
+	hold, sendingHold   *fourHold
+	holdSerial          uintptr
 	navSelecting        bool // Applies only to auxiliary navigation, never character keys.
 	cancelGeneration    uint64
 	inputTrace          *inputTrace
@@ -587,6 +589,7 @@ func (a *ui) invalidate() {
 	}
 }
 func (a *ui) cancel() {
+	a.stopHold()
 	a.penRecontact = penRecontact{}
 	a.traceInput("cancel", 0, 0, 0)
 	a.cancelGeneration++
@@ -838,6 +841,10 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 		a.ensureKeySound()
 		return 0
 	case 0x0113: // WM_TIMER: retry a failed startup without minimizing the window.
+		if w == fourRepeatTimer {
+			a.tickHold(time.Now())
+			return 0
+		}
 		if w == nativeCNPopupTimer && a.nativeCN != nil {
 			U("KillTimer").Call(h, nativeCNPopupTimer)
 			a.invalidate()

@@ -330,6 +330,40 @@ constexpr LONGLONG HostKeyValidMs = 10;
 constexpr ULONGLONG HostKeyWaitMs = 1000;
 constexpr const char* HostKeyExpired = "key-expired";
 constexpr const char* HostKeyModifier = "key-modifier-held";
+constexpr const char* HoldStopped = "hold-stopped";
+
+// During a bound session record only the most recent pointing action on
+// this host UI thread. Do not inspect characters, coordinates or controls.
+// A tap on our non-activating keyboard runs on a different thread. A new
+// press in the host can precede its TSF focus notification (same HWND).
+thread_local ULONGLONG lastHostPress = 0;
+bool interruptsHold(UINT message) noexcept {
+    switch (message) {
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN:
+    case WM_MBUTTONDOWN: case WM_NCLBUTTONDOWN: case WM_POINTERDOWN:
+    case WM_TOUCH: // Conservative: any host touch packet ends an old hold.
+        return true;
+    default: return false;
+    }
+}
+LRESULT CALLBACK observeHostPress(int code, WPARAM removed, LPARAM arg) noexcept {
+    if (code == HC_ACTION && removed == PM_REMOVE && arg &&
+        interruptsHold(reinterpret_cast<const MSG*>(arg)->message))
+        lastHostPress = GetTickCount64();
+    return CallNextHookEx(nullptr, code, removed, arg);
+}
+struct HoldContact {
+    HWND window = nullptr;
+    ULONG_PTR token = 0;
+    ULONGLONG started = 0;
+};
+bool liveContact(const HoldContact& contact, HANDLE peer, HHOOK observer) noexcept {
+    DWORD pid = 0;
+    return observer && peer && contact.window && contact.token && contact.started > lastHostPress &&
+        contact.started <= GetTickCount64() && GetWindowThreadProcessId(contact.window, &pid) &&
+        pid && pid == GetProcessId(peer) && IsWindowVisible(contact.window) &&
+        reinterpret_cast<ULONG_PTR>(GetPropW(contact.window, L"Yime18u.ActiveHold.v1")) == contact.token;
+}
 
 UINT sendHostKey(WORD vk, ULONG_PTR tag, bool releaseOnly) noexcept {
     INPUT events[2]{};
@@ -356,6 +390,7 @@ LONGLONG hostKeyFrequency() noexcept {
 }
 // Replaced only by the memory test. The installed service uses the defaults.
 struct HostKeyPlatform {
+    bool (*live)(const HoldContact&, HANDLE, HHOOK) noexcept = liveContact;
     UINT (*send)(WORD, ULONG_PTR, bool) noexcept = sendHostKey;
     ULONG_PTR (*extra)() noexcept = hostKeyExtra;
     bool (*modifierHeld)() noexcept = hostModifierHeld;
@@ -363,6 +398,7 @@ struct HostKeyPlatform {
     LONGLONG frequency = hostKeyFrequency();
 };
 struct HostKey {
+    HoldContact hold;
     enum class Decision { Pending, Allow, Veto };
     ULONG_PTR tag = 0;
     WORD vk = 0;
@@ -737,6 +773,7 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
     enum class Phase { Connecting, Reading, Editing, HostKey, Writing };
     HostKeyPlatform keys;
     HostKey hostKey;
+    HHOOK pressObserver = nullptr;
     uint32_t hostKeySerial = 0;
     ComPtr<ITfThreadMgr> manager;
     TfClientId client;
@@ -800,6 +837,10 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         YimeModuleRelease();
     }
     void invalidate() noexcept {
+        if (pressObserver) {
+            UnhookWindowsHookEx(pressObserver);
+            pressObserver = nullptr;
+        }
         if (lease && lease->active) { lease->active = false; identity.advance(); }
     }
     ULONG_PTR nextHostKeyTag() noexcept {
@@ -823,6 +864,8 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         else why = keyLease->rejection();
         // The host calls above may reenter a revocation that retires this key.
         if (hostKey.tag != tag) return;
+        if (!why && hostKey.hold.token && !keys.live(hostKey.hold, peer, pressObserver))
+            why = HoldStopped;
         hostKey.why = why;
         hostKey.decision = why ? HostKey::Decision::Veto : HostKey::Decision::Allow;
     }
@@ -963,6 +1006,13 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             const auto why = bindingLease->rejection();
             if (lease != bindingLease) return;
             if (why) { reject(why); return; }
+#ifdef YIME_TOUCH_FRONTEND_MEMORY_TEST
+            if (!memoryOnly)
+#endif
+            {
+                // Thread-local and passive. Failure disables repeats only.
+                pressObserver = SetWindowsHookExW(WH_GETMESSAGE, observeHostPress, nullptr, GetCurrentThreadId());
+            }
             reply(true, "bound"); return;
         }
         // Validation itself calls the host and may retire this binding. Keep
@@ -994,11 +1044,22 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         }
         if (op == "close") { require(q.size() == 5); closeAfterWrite = true; reply(true, "closed"); invalidate(); return; }
         if (op == "key") {
-            require(q.size() == 6 && q.at("key").is_string());
+            require((q.size() == 6 || q.size() == 9) && q.at("key").is_string());
             const WORD vk = hostKeyCode(q.at("key").get_ref<const std::string&>());
             require(vk != 0);
+            HoldContact contact;
+            if (q.size() == 9) {
+                require(vk == VK_BACK || vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN);
+                require(q.at("holdWindow").is_number_unsigned() && q.at("hold").is_number_unsigned() &&
+                        q.at("holdStart").is_number_unsigned());
+                contact = {reinterpret_cast<HWND>(q.at("holdWindow").get<uint64_t>()),
+                           q.at("hold").get<uint64_t>(), q.at("holdStart").get<uint64_t>()};
+                require(contact.window && contact.token && contact.started);
+                if (!keys.live(contact, peer, pressObserver)) { reply(true, HoldStopped); return; }
+            }
             if (keys.modifierHeld()) { reply(true, HostKeyModifier); return; }
             hostKey = HostKey{};
+            hostKey.hold = contact;
             hostKey.tag = nextHostKeyTag(); hostKey.vk = vk;
             hostKey.lease = requestLease; hostKey.generation = identity.generation;
             hostKey.deadline = GetTickCount64() + HostKeyWaitMs;
@@ -1092,7 +1153,7 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
                 // What the application does with the key is its own behaviour.
                 if (key.decision == HostKey::Decision::Allow && key.down) { reply(true, "delivered"); return; }
                 if (key.decision == HostKey::Decision::Veto && key.downEaten) {
-                    if (key.why == HostKeyExpired || key.why == HostKeyModifier) { reply(true, key.why); return; }
+                    if (key.why == HostKeyExpired || key.why == HostKeyModifier || key.why == HoldStopped) { reply(true, key.why); return; }
                     closeAfterWrite = true; reply(false, "key-rejected", key.why); return;
                 }
                 // Never observed here, or observed without the means to stop it.

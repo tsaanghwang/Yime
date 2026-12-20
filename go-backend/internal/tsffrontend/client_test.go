@@ -182,6 +182,33 @@ func TestTextAndEditingContracts(t *testing.T) {
 		t.Fatal("invalid edit sent")
 	}
 }
+func TestHeldKeyContact(t *testing.T) {
+	tr := &fakeTransport{}
+	c, err := Bind(tr, 42, 43)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"Delete", "PageUp", "LineEnd", "Enter"} {
+		if c.HeldKey(k, 11, 12, 13, 0) == nil {
+			t.Fatal(k)
+		}
+	}
+	if c.HeldKey("ArrowLeft", 11, 0, 13, 0) == nil || len(tr.requests) != 1 {
+		t.Fatal("invalid hold crossed transport")
+	}
+	tr.mutate = func(r map[string]any) { r["outcome"] = "hold-stopped" }
+	if err = c.HeldKey("Backspace", 11, 12, 13, 0); err != ErrHoldStopped {
+		t.Fatal(err)
+	}
+	q := tr.requests[1]
+	if len(q) != 9 || q["holdWindow"] != float64(11) || q["hold"] != float64(12) || q["holdStart"] != float64(13) || q["generation"] != float64(7) {
+		t.Fatal(q)
+	}
+	tr.mutate = nil
+	if c.Key("ArrowLeft") != nil || len(tr.requests) != 3 {
+		t.Fatal("new tap after cancellation")
+	}
+}
 func TestHostKeyOutcomes(t *testing.T) {
 	bind := func() (*fakeTransport, *Client) {
 		tr := &fakeTransport{}
