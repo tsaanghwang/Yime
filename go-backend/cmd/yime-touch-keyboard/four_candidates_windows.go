@@ -216,6 +216,7 @@ func (a *ui) gridDown(g *nativeCNContact, x, y int32) bool {
 
 func (a *ui) gridMove(g *nativeCNContact, x, y int32) {
 	b := g.grid
+	wasLeft := g.left
 	if b != a.currentGrid() {
 		g.left = true
 		return
@@ -225,14 +226,20 @@ func (a *ui) gridMove(g *nativeCNContact, x, y int32) {
 		g.left = true
 	}
 	if !g.left || math.Abs(dy) <= 7 && !g.moved {
+		if g.left != wasLeft {
+			a.invalidate()
+		}
 		return
 	}
 	g.moved = true
+	oldOffset := b.offset
 	if err := b.scroll(a.preview, g.startRow-dy/b.rowHeight()); err != nil {
 		a.nativeCN.four.grid = nil
 		a.nativeError(err)
 	}
-	a.invalidate()
+	if wasLeft != g.left || oldOffset != b.offset || a.nativeCN.four.grid != b {
+		a.invalidate()
+	}
 }
 
 func (a *ui) scrollGrid(rows int) error {

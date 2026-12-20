@@ -11,6 +11,7 @@ import (
 
 const (
 	fourRepeatTimer = 7750
+	wmHoldDue       = 0x8043 // WM_APP + 67, UI thread only
 	repeatInterval  = 40 * time.Millisecond
 	chooseDirection = 400 * time.Millisecond
 	delDwell        = 300 * time.Millisecond
@@ -29,6 +30,31 @@ type fourHold struct {
 	shift           *nativeCNContact
 	shiftID         uint32
 	showDel, aiming bool
+	wakePending     bool
+}
+
+// WM_TIMER handles a quiet queue. A stream of touch updates can keep it
+// from running. After processing the entire frame (including every UP),
+// queue at most one wake-up. Never deliver inside the touch-frame loop.
+func (a *ui) wakeHoldAfterFrame(now time.Time) {
+	h := a.hold
+	if h == nil || h.aiming || h.wakePending || a.hostBusy || a.h == 0 || now.Before(h.next) {
+		return
+	}
+	if ok, _, _ := U("PostMessageW").Call(a.h, wmHoldDue, h.token, 0); ok != 0 {
+		h.wakePending = true
+	}
+}
+
+func (a *ui) handleHoldWake(token uintptr, now time.Time) {
+	h := a.hold
+	if h == nil || h.token != token || !h.wakePending {
+		return
+	}
+	h.wakePending = false
+	if !now.Before(h.next) {
+		a.tickHold(now)
+	}
 }
 
 func (a *ui) hasLocalInput() bool {
@@ -134,10 +160,16 @@ func (a *ui) tickHold(now time.Time) {
 		a.invalidate()
 		return
 	}
+	wasVisible, oldMessage := h.showDel, a.touchMessage
 	h.showDel = h.g.forward && h.shift == nil
 	h.g.consumed = true // Never convert a rejected repeat to a fresh tap on UP.
 	a.hostBusy = true
-	defer func() { a.hostBusy = false; a.invalidate() }()
+	defer func() {
+		a.hostBusy = false
+		if a.hold != h || h.composing || wasVisible != h.showDel || a.touchMessage != oldMessage {
+			a.invalidate()
+		}
+	}()
 	if !a.holdCurrent(h) || !a.validateNativeCNHost(h.g) || !a.holdCurrent(h) {
 		a.stopHold()
 		return

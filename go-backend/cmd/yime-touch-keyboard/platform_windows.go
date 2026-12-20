@@ -840,6 +840,9 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 		a.soundWindowReady = true
 		a.ensureKeySound()
 		return 0
+	case wmHoldDue:
+		a.handleHoldWake(w, time.Now())
+		return 0
 	case 0x0113: // WM_TIMER: retry a failed startup without minimizing the window.
 		if w == fourRepeatTimer {
 			a.tickHold(time.Now())
@@ -1095,7 +1098,15 @@ func (a *ui) touch(w, l uintptr) {
 			a.penRecontact.up(t.ID, a.acceptedInputSerial, frameTime, a.acceptedInputSerial != before)
 		}
 	}
-	a.invalidate()
+	// Four-board contacts invalidate on visual transitions (including
+	// DOWN/UP, scrolling and popup changes), not for stationary packets.
+	if a.o.InstalledTSF && a.nativeCN != nil && a.nativeCN.four != nil {
+		if a.hold != nil {
+			a.wakeHoldAfterFrame(time.Now())
+		}
+	} else {
+		a.invalidate()
+	}
 }
 func keyInput(vk, scan uint16, flags uint32) input {
 	v := input{Type: 1}

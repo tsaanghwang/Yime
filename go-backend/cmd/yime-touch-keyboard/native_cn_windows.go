@@ -32,6 +32,7 @@ type nativeCNContract struct {
 	LockKeyTransitions map[string]map[string]string
 }
 type nativeCNContact struct {
+	popupShown                  bool
 	forward, escPopup, escHover bool
 	consumed                    bool // A repeat or cancellation owns UP, including any late swipe.
 	grid                        *candidateGrid
@@ -179,6 +180,7 @@ func (a *ui) nativeDown(id uint32, x, y int32) {
 	if h := a.hold; h != nil {
 		h.g.consumed = true
 		a.stopHold()
+		a.invalidate()
 	}
 	if a.edits.trace != nil {
 		switch {
@@ -302,20 +304,38 @@ func (a *ui) nativeMove(id uint32, x, y int32) {
 			return
 		}
 		if g.toggle {
-			if !inside(g.area, x, y) || math.Hypot(float64(x-g.x), float64(y-g.y)) > 7 {
+			if !g.left && (!inside(g.area, x, y) || math.Hypot(float64(x-g.x), float64(y-g.y)) > 7) {
 				g.left = true
+				a.invalidate()
 			}
 			return
 		}
 		if g.popupReady() {
-			if g.escPopup {
-				g.escHover = g.overFloat(x, y)
+			if !g.popupShown {
+				g.popupShown = true
+				a.invalidate()
 			}
-			a.invalidate()
+			if g.escPopup {
+				if selected := g.overFloat(x, y); selected != g.escHover {
+					g.escHover = selected
+					a.invalidate()
+				}
+			} else if a.nativeCN.four == nil {
+				a.invalidate()
+			}
 			return
 		}
 		if a.nativeCN.four != nil && g.key >= 0 {
 			if a.moveDeletion(g, x, y) {
+				return
+			}
+			if a.o.InstalledTSF && g.mod == "Shift" {
+				// Drifting inside Shift before the second finger lands
+				// does not release it. Leaving its cap cancels it for good.
+				if !g.left && !inside(g.area, x, y) {
+					g.left = true
+					a.invalidate()
+				}
 				return
 			}
 			if math.Hypot(float64(x-g.x), float64(y-g.y)) > .32*float64(g.area.B-g.area.T) {
@@ -324,11 +344,13 @@ func (a *ui) nativeMove(id uint32, x, y int32) {
 			if a.hold != nil && a.hold.g == g && (g.moved || !inside(g.area, x, y)) {
 				g.moved = true // Only a pre-repeat, valid slide can still fire.
 				a.stopHold()
+				a.invalidate()
 			}
 			return
 		}
-		if !inside(g.area, x, y) || g.candidate >= 0 && math.Hypot(float64(x-g.x), float64(y-g.y)) > 7 {
+		if !g.left && (!inside(g.area, x, y) || g.candidate >= 0 && math.Hypot(float64(x-g.x), float64(y-g.y)) > 7) {
 			g.left = true
+			a.invalidate()
 		}
 	}
 }
