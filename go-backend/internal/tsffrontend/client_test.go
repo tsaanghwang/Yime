@@ -188,7 +188,7 @@ func TestHeldKeyContact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"Escape", "PageUp", "LineEnd", "Enter"} {
+	for _, k := range []string{"Escape", "PageUp", "LineEnd", "Enter", "CtrlA", "CtrlC", "CtrlX", "CtrlV", "CtrlZ", "CtrlY", "CtrlS", "ShiftDelete"} {
 		if c.HeldKey(k, 11, 12, 13, 0) == nil {
 			t.Fatal(k)
 		}
@@ -222,7 +222,8 @@ func TestHostKeyOutcomes(t *testing.T) {
 		return tr, c
 	}
 	tr, c := bind()
-	keys := []string{"ArrowLeft", "ArrowRight", "LineUp", "LineDown", "LineStart", "LineEnd", "PageUp", "PageDown", "Backspace", "Delete"}
+	keys := []string{"ArrowLeft", "ArrowRight", "LineUp", "LineDown", "LineStart", "LineEnd", "PageUp", "PageDown", "Backspace", "Delete",
+		"CtrlA", "CtrlC", "CtrlX", "CtrlV", "CtrlZ", "CtrlY", "CtrlS", "ShiftLeft", "ShiftRight", "ShiftUp", "ShiftDown"}
 	for i, key := range keys {
 		if err := c.Key(key); err != nil {
 			t.Fatal(key, err)

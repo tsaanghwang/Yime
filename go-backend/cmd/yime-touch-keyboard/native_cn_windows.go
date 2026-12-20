@@ -32,6 +32,8 @@ type nativeCNContract struct {
 	LockKeyTransitions map[string]map[string]string
 }
 type nativeCNContact struct {
+	shortcut                    string
+	owner                       *nativeCNContact
 	popupShown                  bool
 	forward, escPopup, escHover bool
 	consumed                    bool // A repeat or cancellation owns UP, including any late swipe.
@@ -263,16 +265,51 @@ func (a *ui) nativeDown(id uint32, x, y int32) {
 		switch k.Action.Value {
 		case "shiftLeft", "shiftRight":
 			g.mod = "Shift"
+		case "ctrl":
+			if !a.o.InstalledTSF || v.four == nil {
+				return
+			}
+			g.mod = "Ctrl"
 		case "altGrLeft", "altGrRight":
 			g.mod = "AltGr"
 		}
+		if a.o.InstalledTSF && v.four != nil && g.mod != "" {
+			if g.mod == "Ctrl" {
+				delete(v.latched, "Shift")
+			} else {
+				delete(v.latched, "Ctrl")
+			}
+			if len(v.contacts) != 0 {
+				for _, c := range v.contacts {
+					c.consumed = true
+				}
+				clear(v.latched)
+				a.invalidate()
+				return
+			}
+		}
 		if g.mod == "" {
+			// A displaced modifier or another target must not turn an
+			// intended shortcut into ordinary text or a bare delete.
+			if a.o.InstalledTSF && v.four != nil {
+				for _, c := range v.contacts {
+					if c.shortcut != "" || (c.mod != "" && (c.left || c.consumed)) {
+						c.consumed = true
+						clear(v.latched)
+						a.invalidate()
+						return
+					}
+				}
+			}
 			shift, alt := v.modifiers()
 			g.layer, g.alt = v.layer(shift, alt), alt
 			g.popup = k.Layers[g.layer].Popup
 			if a.o.InstalledTSF && v.four != nil && k.extra.up.Value == "escape" && len(v.contacts) == 0 {
 				g.escPopup = true
 				g.popup = []nativeCNAction{k.extra.up}
+			}
+			if a.o.InstalledTSF && v.four != nil {
+				a.captureShortcut(g, k, shift)
 			}
 			g.started = time.Now()
 			if len(g.popup) > 0 && a.h != 0 {
@@ -286,7 +323,9 @@ func (a *ui) nativeDown(id uint32, x, y int32) {
 			}
 		}
 		v.contacts[id] = g
-		a.armHold(id, g, k)
+		if !g.consumed {
+			a.armHold(id, g, k)
+		}
 		a.invalidate()
 		return
 	}
@@ -329,7 +368,7 @@ func (a *ui) nativeMove(id uint32, x, y int32) {
 			if a.moveDeletion(g, x, y) {
 				return
 			}
-			if a.o.InstalledTSF && g.mod == "Shift" {
+			if a.o.InstalledTSF && (g.mod == "Shift" || g.mod == "Ctrl") {
 				// Drifting inside Shift before the second finger lands
 				// does not release it. Leaving its cap cancels it for good.
 				if !g.left && !inside(g.area, x, y) {
@@ -445,6 +484,12 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 				delta = -1
 			}
 			a.nativeError(a.swipeCandidates(delta))
+		}
+		return
+	}
+	if g.shortcut != "" {
+		if !g.left && !g.moved && v.ownsShortcut(g) {
+			a.nativeFeedback(a.nativeAction(nativeCNAction{"shortcut", g.shortcut}, g.stamp), true)
 		}
 		return
 	}

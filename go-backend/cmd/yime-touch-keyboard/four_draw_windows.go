@@ -16,6 +16,14 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 	G("SetBkMode").Call(dc, 1)
 	fill(dc, r, nativeBGR(0x101416))
 	shift, _ := v.modifiers()
+	ctrl := v.ctrlActive()
+	// Keep a single-tap modifier lit until the target is released.
+	for _, c := range v.contacts {
+		if c.shortcut != "" && !c.left && !c.moved {
+			ctrl = ctrl || strings.HasPrefix(c.shortcut, "Ctrl")
+			shift = shift || strings.HasPrefix(c.shortcut, "Shift")
+		}
+	}
 	high := v.layer(shift, false) == "topLeft"
 	state := p.snapshot.State
 	grid := a.currentGrid()
@@ -66,7 +74,11 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 		if high {
 			label += "   ·   Shift"
 		}
-		nativeDrawCaption(dc, label, f.box(1, 0, 8, 1), 0x99b4b7, fonts.control, fonts.top)
+		if a.o.InstalledTSF {
+			nativeDrawCaption(dc, []string{"中", "英"}[f.lang], f.box(3.5, 0, 1.5, 1), 0x99b4b7, fonts.control, fonts.top)
+		} else {
+			nativeDrawCaption(dc, label, f.box(1, 0, 8, 1), 0x99b4b7, fonts.control, fonts.top)
+		}
 	}
 	for i, k := range v.spec.Keys {
 		if k.extra.idle && state.RawInput != "" {
@@ -89,10 +101,17 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 			if v.lock == "shiftLock" {
 				face = 0xb94b13
 			}
+		case "ctrl":
+			if ctrl {
+				face = 0x426328
+			}
 		case "shiftLeft":
 			if high {
 				face = 0x426328
 			}
+		}
+		if ctrl && k.extra.shortcut != "" {
+			face = 0x246352
 		}
 		if k.Phase1 == "deferred" {
 			ink = 0x889095
@@ -103,6 +122,10 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 			}
 		}
 		nativeDrawCap(dc, b, face, unit)
+		if ctrl && k.extra.shortcut != "" {
+			nativeDrawCaption(dc, k.extra.shortcut, b, 0xf6f7fa, fonts.center, fonts.control)
+			continue
+		}
 		if k.Layers != nil {
 			if f.mode == wide56 && !k.extra.idle {
 				lo, hi := b, b

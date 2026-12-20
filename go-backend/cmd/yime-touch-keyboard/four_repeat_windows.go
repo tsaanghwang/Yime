@@ -80,13 +80,19 @@ func (a *ui) armHold(id uint32, g *nativeCNContact, k nativeCNKey) {
 	a.holdSerial++
 	started, _, _ := k32.NewProc("GetTickCount64").Call()
 	h := &fourHold{id: id, g: g, action: k.Action, token: a.holdSerial, started: started, next: g.started.Add(fourDelay), composing: composing}
-	// Only a second, live contact on the on-screen Shift qualifies. Never
-	// send a Shift modifier to the application (Shift+Delete may cut).
+	if g.shortcut != "" {
+		if shiftedArrow(k.Action.Value) != g.shortcut {
+			return
+		}
+		h.action = nativeCNAction{"shortcut", g.shortcut}
+	}
+	// A real second contact is required for forward deletion. Never
+	// send Shift+Delete (which may cut) to the host.
 	for pid, other := range a.nativeCN.contacts {
 		if pid == id {
 			continue
 		}
-		if k.Action.Value != "backspace" || composing || other.mod != "Shift" ||
+		if (k.Action.Value != "backspace" && g.shortcut == "") || composing || other.mod != "Shift" ||
 			other.left || other.moved || other.consumed || other.stamp != g.stamp ||
 			other.delivery != g.delivery || other.generation != g.generation || len(a.nativeCN.contacts) != 2 {
 			if k.Action.Value == "backspace" {
@@ -95,8 +101,10 @@ func (a *ui) armHold(id uint32, g *nativeCNContact, k nativeCNKey) {
 			return
 		}
 		h.shiftID, h.shift = pid, other
-		g.forward = true
-		h.action = k.extra.up
+		if k.Action.Value == "backspace" {
+			g.forward = true
+			h.action = k.extra.up
+		}
 	}
 	a.hold = h
 	a.scheduleHold(fourDelay)

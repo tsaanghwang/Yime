@@ -39,13 +39,14 @@ type fourBoards struct {
 	placement        *point // horizontal centre and top, for this session only
 }
 type capInfo struct {
+	shortcut   string
 	up, down   nativeCNAction
 	home, idle bool
 }
 
 // KLE files define only the visible keyboard. Use the verified lab projection
 // for encoding, independently of the historical 88-key prototype.
-func newTrayView(root, layoutID string) (*nativeCNView, error) {
+func newTrayView(root, layoutID string, shortcuts bool) (*nativeCNView, error) {
 	raw, err := os.ReadFile(filepath.Join(root, trayProjection))
 	if err != nil {
 		return nil, err
@@ -70,6 +71,11 @@ func newTrayView(root, layoutID string) (*nativeCNView, error) {
 	f, err := newFourBoards(root, projection.Codes)
 	if err != nil {
 		return nil, err
+	}
+	if shortcuts {
+		if err := f.enableShortcuts(); err != nil {
+			return nil, err
+		}
 	}
 	v := &nativeCNView{four: f, codes: projection.Codes}
 	v.selectBoard(wide56, 0)
@@ -105,6 +111,67 @@ func newFourBoards(root string, codes map[string]string) (*fourBoards, error) {
 		}
 	}
 	return f, nil
+}
+
+func (f *fourBoards) enableShortcuts() error {
+	// Derive the Ctrl overlay from the actual English key positions. The
+	// Chinese idle strip is a second entry to the same seven commands.
+	for mode := range f.pages {
+		source := mode
+		if mode == symbols48 {
+			source = compact48
+		}
+		letters := make(map[string]string)
+		for _, k := range f.pages[source][1] {
+			if letter := ctrlLetter(k); letter != "" && !k.extra.idle {
+				letters[k.ID] = letter
+			}
+		}
+		for lang := range f.pages[mode] {
+			found := map[string]bool{}
+			for i := range f.pages[mode][lang] {
+				k := &f.pages[mode][lang][i]
+				if k.extra.idle {
+					if lang == 0 {
+						k.extra.shortcut = ctrlLetter(*k)
+					}
+				} else if k.Layers != nil {
+					k.extra.shortcut = letters[k.ID]
+					if k.extra.shortcut != "" {
+						found[k.extra.shortcut] = true
+					}
+				}
+			}
+			if len(found) != 7 {
+				return fmt.Errorf("incomplete Ctrl key layout %d/%d", mode, lang)
+			}
+			// Use the empty compact candidate strip. The original 60 keys
+			// keep their geometry and the engine reclaims the strip while composing.
+			if mode != wide56 {
+				for i, key := range []struct {
+					label, action string
+					x, w          float64
+				}{
+					{"Ctrl", "ctrl", 1, 1.25}, {"⇧", "shiftLeft", 2.25, 1.25},
+					{"←", "arrowLeft", 5, 1}, {"↑", "rowUp", 6, 1}, {"↓", "rowDown", 7, 1}, {"→", "arrowRight", 8, 1},
+				} {
+					f.pages[mode][lang] = append(f.pages[mode][lang], nativeCNKey{
+						ID: fmt.Sprintf("idle.%d", i), Legend: key.label, RectU: []float64{key.x, 0, key.w, 1},
+						extra: capInfo{idle: true}, Action: nativeCNAction{"command", key.action},
+					})
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func ctrlLetter(k nativeCNKey) string {
+	s := k.Layers["bottomLeft"].Legend
+	if len(s) == 1 && strings.Contains("acxvzys", s) {
+		return strings.ToUpper(s)
+	}
+	return ""
 }
 
 func boardLayer(s string, codes, pop map[string]string) nativeCNLayer {
@@ -143,7 +210,7 @@ func readBoard(data []byte, mode, lang int, codes, pop map[string]string) ([]nat
 	}
 	commands := map[string]string{
 		"⚙": "settings", "⌧": "hideToTray", "⌨": "size", "中文": "language", "英文": "language", "中": "language", "符": "symbols", "返回": "symbols",
-		"Tab": "tab", "Backspace": "backspace", "⌫": "backspace", "Shift": "shiftLeft", "⇧": "shiftLeft", "Shift Lock": "levelLock",
+		"Ctrl": "ctrl", "Tab": "tab", "Backspace": "backspace", "⌫": "backspace", "Shift": "shiftLeft", "⇧": "shiftLeft", "Shift Lock": "levelLock",
 		"Enter": "enter", "⏎": "enter", "⎵": "space", "⇤": "home", "⇥": "end", "←": "arrowLeft", "→": "arrowRight", "↑": "rowUp", "↓": "rowDown",
 		"Page Up": "pageUp", "Page Down": "pageDown", "⋯": "candidateToggle",
 		"<i class='fa fa-cog'></i>": "settings",

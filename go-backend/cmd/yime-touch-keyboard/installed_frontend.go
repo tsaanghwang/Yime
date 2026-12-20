@@ -125,7 +125,8 @@ func tsfEdit(o tk.Output) (text, key string, extend bool, err error) {
 	switch o.Key {
 	case "ArrowLeft", "ArrowRight", "Home", "End":
 		return "", o.Key, o.Shift, nil
-	case "Backspace", "Delete", "Enter", "Tab", "SelectAll", "LineUp", "LineDown", "LineStart", "LineEnd", "PageUp", "PageDown",
+	case "CtrlA", "CtrlC", "CtrlX", "CtrlV", "CtrlZ", "CtrlY", "CtrlS", "ShiftLeft", "ShiftRight", "ShiftUp", "ShiftDown",
+		"Backspace", "Delete", "Enter", "Tab", "SelectAll", "LineUp", "LineDown", "LineStart", "LineEnd", "PageUp", "PageDown",
 		"PairRound", "PairSquare", "PairBook", "PairSingle", "PairDouble", "PairASCII":
 		if !o.Shift {
 			return "", o.Key, false, nil

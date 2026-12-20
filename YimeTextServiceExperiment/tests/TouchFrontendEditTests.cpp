@@ -1233,10 +1233,20 @@ void dispatcherUnknownAndEligibility() {
 // The host-key channel with its four Windows calls replaced. No key is sent and
 // no application takes one, so this is no evidence about any real host.
 struct KeyWorld {
+    std::vector<INPUT> chord;
+    WORD active = 0;
+    UINT count = 4;
+    bool targetHeld = false;
     UINT inserted=2;std::vector<std::pair<WORD,bool>> sends;
     ULONG_PTR tag=0,extra=0;bool modifier=false;LONGLONG now=1000;
 };
 KeyWorld keyWorld;
+UINT WINAPI fakeInsert(UINT n, LPINPUT events, int size) {
+    check(size==sizeof(INPUT),"valid input size");
+    for (UINT i=0; i<n; ++i) keyWorld.chord.push_back(events[i]);
+    keyWorld.tag=events[0].ki.dwExtraInfo;
+    return n==4 ? keyWorld.count : n;
+}
 UINT fakeKeySend(WORD vk,ULONG_PTR tag,bool releaseOnly) noexcept {
     keyWorld.sends.push_back({vk,releaseOnly});keyWorld.tag=tag;return releaseOnly?1:keyWorld.inserted;
 }
@@ -1246,6 +1256,9 @@ LONGLONG fakeKeyNow() noexcept { return keyWorld.now; }
 struct KeyFixture : DispatcherFixture {
     KeyFixture() {
         keyWorld=KeyWorld{};
+        endpoint->keys.insert=fakeInsert;
+        endpoint->keys.matches=[](WORD vk) noexcept {return keyWorld.active==vk;};
+        endpoint->keys.targetDown=[](WORD) noexcept {return keyWorld.targetHeld;};
         endpoint->keys.send=fakeKeySend;endpoint->keys.extra=fakeKeyExtra;
         endpoint->keys.modifierHeld=fakeKeyModifier;endpoint->keys.now=fakeKeyNow;
         endpoint->keys.frequency=1000; // One tick of the fake clock is one millisecond.
@@ -1379,6 +1392,59 @@ void heldKeysRequireTheOriginalFocusAtPickup() {
         }
     }
 }
+void shortcutsAreScopedAndBalanced() {
+    struct Example { const char* name; WORD mod, vk; };
+    const Example examples[]{
+        {"CtrlA",VK_CONTROL,'A'},{"CtrlC",VK_CONTROL,'C'},{"CtrlX",VK_CONTROL,'X'},
+        {"CtrlV",VK_CONTROL,'V'},{"CtrlZ",VK_CONTROL,'Z'},{"CtrlY",VK_CONTROL,'Y'},
+        {"CtrlS",VK_CONTROL,'S'},{"ShiftLeft",VK_SHIFT,VK_LEFT},{"ShiftRight",VK_SHIFT,VK_RIGHT},
+        {"ShiftUp",VK_SHIFT,VK_UP},{"ShiftDown",VK_SHIFT,VK_DOWN}};
+    for (const auto& [name,mod,vk] : examples) {
+        KeyFixture f; f.key(name);
+        check(keyWorld.chord.size()==4 && keyWorld.sends.empty(),"one balanced shortcut");
+        for (int i=0;i<4;++i) {
+            auto& e=keyWorld.chord[i];
+            bool target = i==1 || i==2;
+            check(e.type==INPUT_KEYBOARD && e.ki.wVk==(target?vk:mod) && e.ki.dwExtraInfo==keyWorld.tag &&
+                  ((e.ki.dwFlags & KEYEVENTF_EXTENDEDKEY)!=0)==(target && mod==VK_SHIFT) &&
+                  ((e.ki.dwFlags & KEYEVENTF_KEYUP)!=0)==(i>=2),"modifier, target and releases");
+        }
+        check(!f.take(mod,true) && !f.endpoint->hostKey.down,"modifier is not delivery");
+        keyWorld.active=mod;
+        check(!f.take(vk,true,0,false) && !f.take(vk,true,10) && !f.take(vk,false),"valid shortcut");
+        f.endpoint->tick();f.expect("delivered",true,2);
+        check(!f.take(mod,false) && f.untouched(),"late modifier release and no TSF rewrite");
+    }
+    for (UINT n=0; n<4; ++n) {
+        KeyFixture f; keyWorld.count=n;f.key("CtrlX");
+        f.expect(n ? "unknown" : "key-not-sent",!n,2);
+        check(keyWorld.chord.size()==(n==0?4:n==2?6:5),"partial sends balance only missing releases");
+        for (size_t i=4;i<keyWorld.chord.size();++i)
+            check((keyWorld.chord[i].ki.dwFlags & KEYEVENTF_KEYUP)!=0,"never retry a press");
+        check(f.untouched(),"no second route");
+    }
+    { KeyFixture f;keyWorld.targetHeld=true;f.key("CtrlV");f.expect(HostKeyModifier,true,2);
+      check(keyWorld.chord.empty(),"target key already down"); }
+    { KeyFixture f;keyWorld.modifier=true;f.key("CtrlS");f.expect(HostKeyModifier,true,2);
+      check(keyWorld.chord.empty(),"physical modifier"); }
+    { KeyFixture f;f.key("CtrlA");check(f.take('A',true) && f.take('A',false),"missing Ctrl veto");
+      f.endpoint->tick();f.expect(HostKeyModifier,true,2); }
+    { KeyFixture f;f.key("CtrlS");keyWorld.active=VK_CONTROL;
+      check(f.take('S',true,11) && f.take('S',false),"expired shortcut");f.endpoint->tick();f.expect(HostKeyExpired,true,2); }
+    { KeyFixture f;f.key("CtrlX");keyWorld.active=VK_CONTROL;keyWorld.extra=keyWorld.tag;
+      check(f.endpoint->hostKeyEvent('X',true,true,nullptr),"wrong receiving context"); }
+    { KeyFixture f;static bool live;live=true;
+      f.endpoint->keys.live=[](const HoldContact&,HANDLE,HHOOK) noexcept {return live;};
+      f.send("key",{{"key","ShiftDown"},{"holdWindow",37u},{"hold",4u},{"holdStart",42u}});
+      keyWorld.active=VK_SHIFT;
+      check(!f.take(VK_DOWN,true,0,false),"trace only");live=false;
+      check(f.take(VK_DOWN,true) && f.take(VK_DOWN,false),"release stops selection");
+      f.endpoint->tick();f.expect(HoldStopped,true,2); }
+    { KeyFixture f;bool refused=false;
+      try {f.send("key",{{"key","CtrlV"},{"holdWindow",37u},{"hold",4u},{"holdStart",42u}});}
+      catch(const std::exception&){refused=true;}
+      check(refused && keyWorld.chord.empty(),"no Ctrl autorepeat"); }
+}
 void hostKeysAreDeliveredOnlyAsKeys() {
     struct Name { const char* name; WORD vk; };
     const Name names[]{{"ArrowLeft",VK_LEFT},{"ArrowRight",VK_RIGHT},{"LineUp",VK_UP},
@@ -1416,10 +1482,10 @@ void hostKeysAreDeliveredOnlyAsKeys() {
     idle.endpoint->tick();idle.expect("delivered",true,2);
     keyWorld.extra=tag;check(idle.endpoint->hostKeyEvent(VK_LEFT,true,true),"a finished mark cannot be used again");
 
-    for(const char* refused:{"Enter","Home","SelectAll",""}) {
+    for(const char* refused:{"Enter","Home","SelectAll","CtrlQ","CtrlW","CtrlShiftS","ShiftDelete",""}) {
         KeyFixture bad;bool threw=false;
         try{bad.key(refused);}catch(const std::exception&){threw=true;}
-        check(threw && keyWorld.sends.empty() && bad.untouched(),"only the ten edit keys use the key channel");
+        check(threw && keyWorld.sends.empty() && bad.untouched(),"only allowlisted commands use the key channel");
     }
     KeyFixture shape;bool threw=false;
     try{shape.send("key",{{"key","ArrowLeft"},{"extend",true}});}catch(const std::exception&){threw=true;}
@@ -1533,7 +1599,7 @@ int main() {
         actualDispatcherV2Contract();dispatcherStaleIdentityAndNoRevival();dispatcherUnknownAndEligibility();
         heldKeysRequireLiveContact();
         heldKeysRequireTheOriginalFocusAtPickup();
-        hostKeysAreDeliveredOnlyAsKeys();hostKeysAreWithheldWhenNoLongerValid();hostKeyOutcomeIsUnknownUnlessObserved();
+        shortcutsAreScopedAndBalanced();hostKeysAreDeliveredOnlyAsKeys();hostKeysAreWithheldWhenNoLongerValid();hostKeyOutcomeIsUnknownUnlessObserved();
         check(moduleRefs==0,"module lifetime leak");
         std::cout<<"PASS frontend edits: memory TSF, actual profile/thread eligibility queries, actual v2 dispatcher/status/epochs, "
             "A-B-A revocation, Unicode, selection/limited-range characterization, request/callback completion, "

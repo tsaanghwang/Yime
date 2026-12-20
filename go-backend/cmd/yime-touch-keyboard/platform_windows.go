@@ -315,7 +315,7 @@ func run(o options) error {
 		a.top = 300
 		if o.NativeCN {
 			if o.fourBoards() {
-				a.nativeCN, err = newTrayView(o.Root, b.LayoutID)
+				a.nativeCN, err = newTrayView(o.Root, b.LayoutID, o.InstalledTSF)
 			} else {
 				a.nativeCN, err = newNativeCNView(o.Root, b.LayoutID)
 			}

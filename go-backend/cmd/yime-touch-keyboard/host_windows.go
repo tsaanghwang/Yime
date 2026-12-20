@@ -29,8 +29,8 @@ func currentHostTarget(own uintptr) hostTarget {
 }
 
 // The installed route is chosen once, before discovery. Confirmed text and the
-// remaining TSF edits use the verified TSF session. Ten navigation and deletion
-// keys without an extending selection go to the application as key events
+// remaining TSF edits use the verified TSF session. Explicit shortcuts and ordinary
+// navigation and deletion keys go to the application as key events
 // through the same session. An action never changes route after a failure.
 func (a *ui) sendInstalledEdit(t hostTarget, o tk.Output) error {
 	if a.host.current() != t {

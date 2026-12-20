@@ -53,6 +53,12 @@ func (a *ui) fourAction(action nativeCNAction) (bool, error) {
 	}
 	e := &p.editor
 	raw := p.snapshot.State.RawInput != ""
+	if action.Kind == "shortcut" {
+		if !installed || a.hasLocalInput() {
+			return true, fmt.Errorf("请先确认或取消组码")
+		}
+		return true, p.emitEdit(tk.Output{Key: action.Value})
+	}
 	if action.Kind == "literal" {
 		if raw {
 			return true, fmt.Errorf("请先确认或取消组码")

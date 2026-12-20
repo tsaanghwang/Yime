@@ -50,6 +50,9 @@ func (e *KeySettledError) Error() string {
 // delivered as key events, never as TSF selection or deletion.
 func HostKey(key string) bool {
 	switch key {
+	case "CtrlA", "CtrlC", "CtrlX", "CtrlV", "CtrlZ", "CtrlY", "CtrlS",
+		"ShiftLeft", "ShiftRight", "ShiftUp", "ShiftDown":
+		return true
 	case "ArrowLeft", "ArrowRight", "LineUp", "LineDown", "LineStart", "LineEnd", "PageUp", "PageDown", "Backspace", "Delete":
 		return true
 	}
@@ -346,7 +349,7 @@ func (c *Client) KeyForAction(key string, action uint64) error {
 // downgrades to an ordinary tap, even if the host is an older version.
 func (c *Client) HeldKey(key string, window, token, started, action uint64) error {
 	switch key {
-	case "Backspace", "Delete", "ArrowLeft", "ArrowRight", "LineUp", "LineDown":
+	case "Backspace", "Delete", "ArrowLeft", "ArrowRight", "LineUp", "LineDown", "ShiftLeft", "ShiftRight", "ShiftUp", "ShiftDown":
 	default:
 		return errors.New("unsupported repeat key")
 	}

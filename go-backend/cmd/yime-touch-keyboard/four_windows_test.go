@@ -177,7 +177,7 @@ func TestFourReviewedBoards(t *testing.T) {
 
 func attachFour(t *testing.T, a *ui) {
 	t.Helper()
-	v, err := newTrayView(filepath.Join("..", "..", ".."), a.s.Board.LayoutID)
+	v, err := newTrayView(filepath.Join("..", "..", ".."), a.s.Board.LayoutID, a.o.InstalledTSF)
 	if err != nil {
 		t.Fatal(err)
 	}

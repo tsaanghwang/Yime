@@ -306,7 +306,7 @@ bool lineNavigation(std::string_view key) noexcept {
            key=="PageUp" || key=="PageDown";
 }
 
-// Ten edit keys the application interprets itself. They are handed over as key
+// Explicit edit keys and shortcuts interpreted by the application. They are handed over as key
 // events on the host thread, never as a TSF selection or deletion. Text keeps
 // its TSF route. An action never moves to the other route after a failure.
 WORD hostKeyCode(std::string_view key) noexcept {
@@ -321,6 +321,23 @@ WORD hostKeyCode(std::string_view key) noexcept {
     if (key == "Backspace") return VK_BACK;
     if (key == "Delete") return VK_DELETE;
     return 0;
+}
+
+// No raw virtual keys or arbitrary modifier combinations on the wire.
+struct Shortcut { WORD modifier = 0, target = 0; };
+Shortcut shortcutFor(std::string_view key) noexcept {
+    if (key == "CtrlA") return {VK_CONTROL, 'A'};
+    if (key == "CtrlC") return {VK_CONTROL, 'C'};
+    if (key == "CtrlX") return {VK_CONTROL, 'X'};
+    if (key == "CtrlV") return {VK_CONTROL, 'V'};
+    if (key == "CtrlZ") return {VK_CONTROL, 'Z'};
+    if (key == "CtrlY") return {VK_CONTROL, 'Y'};
+    if (key == "CtrlS") return {VK_CONTROL, 'S'};
+    if (key == "ShiftLeft") return {VK_SHIFT, VK_LEFT};
+    if (key == "ShiftRight") return {VK_SHIFT, VK_RIGHT};
+    if (key == "ShiftUp") return {VK_SHIFT, VK_UP};
+    if (key == "ShiftDown") return {VK_SHIFT, VK_DOWN};
+    return {};
 }
 // The high half marks a key issued by this product. The low half names one
 // registered action. This identifies our own key. It is not a credential.
@@ -381,6 +398,39 @@ UINT sendHostKey(WORD vk, ULONG_PTR tag, bool releaseOnly) noexcept {
     }
     return releaseOnly ? SendInput(1, events + 1, sizeof(INPUT)) : SendInput(2, events, sizeof(INPUT));
 }
+// Submit a balanced chord in one batch. A latched touch never leaves
+// Windows holding a modifier between actions. On partial insertion queue
+// only the missing releases, never the target press.
+UINT sendShortcut(Shortcut chord, ULONG_PTR tag, decltype(&SendInput) insert) noexcept {
+    INPUT events[4]{};
+    for (int i=0; i<4; ++i) {
+        const bool target = i==1 || i==2;
+        auto& e = events[i];
+        e.type = INPUT_KEYBOARD;
+        e.ki.wVk = target ? chord.target : chord.modifier;
+        e.ki.wScan = static_cast<WORD>(MapVirtualKeyW(e.ki.wVk, MAPVK_VK_TO_VSC));
+        if (target && chord.modifier==VK_SHIFT) e.ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+        if (i>=2) e.ki.dwFlags |= KEYEVENTF_KEYUP;
+        e.ki.dwExtraInfo = tag;
+    }
+    const UINT n = insert(4, events, sizeof(INPUT));
+    if (n==2) insert(2, events+2, sizeof(INPUT));
+    else if (n==1 || n==3) insert(1, events+3, sizeof(INPUT));
+    return n;
+}
+// Async state can already reflect the queued modifier UP. The receiving
+// thread must see the requested modifier and no foreign one on target DOWN.
+bool shortcutState(WORD expected) noexcept {
+    for (const int vk : {VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN}) {
+        const bool down = (GetKeyState(vk) & 0x8000) != 0;
+        if (down != (vk == expected)) return false;
+        if (vk != expected && (GetAsyncKeyState(vk) & 0x8000)) return false;
+    }
+    return true;
+}
+bool targetHeld(WORD vk) noexcept {
+    return ((GetAsyncKeyState(vk) | GetKeyState(vk)) & 0x8000) != 0;
+}
 ULONG_PTR hostKeyExtra() noexcept { return static_cast<ULONG_PTR>(GetMessageExtraInfo()); }
 // A held physical modifier would turn Delete into Cut or an arrow into a selection.
 bool hostModifierHeld() noexcept {
@@ -396,6 +446,9 @@ LONGLONG hostKeyFrequency() noexcept {
 struct HostKeyPlatform {
     bool (*live)(const HoldContact&, HANDLE, HHOOK) noexcept = liveContact;
     UINT (*send)(WORD, ULONG_PTR, bool) noexcept = sendHostKey;
+    decltype(&SendInput) insert = SendInput;
+    bool (*matches)(WORD) noexcept = shortcutState;
+    bool (*targetDown)(WORD) noexcept = targetHeld;
     ULONG_PTR (*extra)() noexcept = hostKeyExtra;
     bool (*modifierHeld)() noexcept = hostModifierHeld;
     LONGLONG (*now)() noexcept = hostKeyNow;
@@ -405,7 +458,7 @@ struct HostKey {
     HoldContact hold;
     enum class Decision { Pending, Allow, Veto };
     ULONG_PTR tag = 0;
-    WORD vk = 0;
+    WORD vk = 0, modifier = 0;
     LONGLONG armed = 0;
     ULONGLONG deadline = 0;
     std::shared_ptr<Lease> lease;
@@ -860,10 +913,14 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
     }
     // A held press is provisional on the trace path. Only a cancellable
     // key-down callback for the original context can grant final permission.
+    bool modifiersConflict() const noexcept {
+        return hostKey.modifier ? !keys.matches(hostKey.modifier) : keys.modifierHeld();
+    }
     void decideHostKey(bool canVeto, ITfContext* receiver) noexcept {
         const ULONG_PTR tag = hostKey.tag;
         const auto keyLease = hostKey.lease;
         const bool held = hostKey.hold.token != 0;
+        const bool strict = held || hostKey.modifier;
         if (hostKey.checking) {
             hostKey.why = held ? HoldStopped : "lease-inactive";
             hostKey.decision = HostKey::Decision::Veto;
@@ -873,19 +930,19 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         const char* why = nullptr;
         if (!keyLease || lease != keyLease || !keyLease->active || identity.generation != hostKey.generation)
             why = "lease-inactive";
-        else if (held && canVeto && receiver != keyLease->context.Get()) why = "context-changed";
+        else if (strict && canVeto && receiver != keyLease->context.Get()) why = "context-changed";
         else if (expiredHostKey()) why = HostKeyExpired;
-        else if (keys.modifierHeld()) why = HostKeyModifier;
+        else if (modifiersConflict()) why = HostKeyModifier;
         else why = keyLease->rejection();
         // COM can pump messages, retire the key, or consume its time budget.
         if (hostKey.tag != tag) return;
         hostKey.checking = false;
         if (hostKey.decision != HostKey::Decision::Pending) return;
-        if (!why && held) {
+        if (!why && strict) {
             if (lease != keyLease || !keyLease->active || identity.generation != hostKey.generation)
                 why = "lease-inactive";
-            else if (!keys.live(hostKey.hold, peer, pressObserver)) why = HoldStopped;
-            else if (keys.modifierHeld()) why = HostKeyModifier;
+            else if (held && !keys.live(hostKey.hold, peer, pressObserver)) why = HoldStopped;
+            else if (modifiersConflict()) why = HostKeyModifier;
             else why = keyLease->checkTarget(keyLease->foreground());
             if (!why && expiredHostKey()) why = HostKeyExpired;
             if (!why && !canVeto) return; // Trace alone cannot authorize another repeat.
@@ -898,13 +955,21 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
     bool hostKeyEvent(WPARAM vk, bool down, bool canVeto, ITfContext* receiver = nullptr) noexcept {
         const ULONG_PTR extra = keys.extra();
         if ((extra & HostKeyMarkMask) != HostKeyMark) return false;
+        // Modifier callbacks are not target acknowledgements. In particular
+        // never swallow the balancing release after a target retired or focus moved.
+        const bool ctrl = vk==VK_CONTROL || vk==VK_LCONTROL || vk==VK_RCONTROL;
+        const bool shift = vk==VK_SHIFT || vk==VK_LSHIFT || vk==VK_RSHIFT;
+        if (ctrl || shift) {
+            if (!down) return false;
+            return canVeto && (extra!=hostKey.tag || hostKey.modifier!=(ctrl ? VK_CONTROL : VK_SHIFT));
+        }
         // Ours, but not the action registered here: late, retired, or taken by
         // another thread. It must not edit this document.
         if (!hostKey.tag || extra != hostKey.tag || vk != hostKey.vk) return canVeto;
         // A second cancellable DOWN must still belong to the same focus.
         // If it contradicts an earlier pass, the outcome can no longer be
         // reported as a known no-op. Never retry a possibly delivered key.
-        const bool recheck = hostKey.hold.token && down && canVeto &&
+        const bool recheck = (hostKey.hold.token || hostKey.modifier) && down && canVeto &&
                              hostKey.decision == HostKey::Decision::Allow;
         if (recheck) hostKey.decision = HostKey::Decision::Pending;
         // A release cannot promote a trace-only press to delivered. A veto
@@ -912,7 +977,7 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         if (down && hostKey.decision == HostKey::Decision::Pending) {
             decideHostKey(canVeto, receiver);
             if (hostKey.tag != extra) return canVeto;
-            if (hostKey.hold.token && hostKey.up) {
+            if ((hostKey.hold.token || hostKey.modifier) && hostKey.up) {
                 hostKey.decision = HostKey::Decision::Veto;
                 hostKey.uncertain = true;
             }
@@ -1082,7 +1147,9 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         if (op == "close") { require(q.size() == 5); closeAfterWrite = true; reply(true, "closed"); invalidate(); return; }
         if (op == "key") {
             require((q.size() == 6 || q.size() == 9) && q.at("key").is_string());
-            const WORD vk = hostKeyCode(q.at("key").get_ref<const std::string&>());
+            const auto& name = q.at("key").get_ref<const std::string&>();
+            const Shortcut chord = shortcutFor(name);
+            const WORD vk = chord.target ? chord.target : hostKeyCode(name);
             require(vk != 0);
             HoldContact contact;
             if (q.size() == 9) {
@@ -1095,10 +1162,12 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
                 require(contact.window && contact.token && contact.started);
                 if (!keys.live(contact, peer, pressObserver)) { reply(true, HoldStopped); return; }
             }
-            if (keys.modifierHeld()) { reply(true, HostKeyModifier); return; }
+            if (keys.modifierHeld() || (chord.modifier && keys.targetDown(vk))) {
+                reply(true, HostKeyModifier); return;
+            }
             hostKey = HostKey{};
             hostKey.hold = contact;
-            hostKey.tag = nextHostKeyTag(); hostKey.vk = vk;
+            hostKey.tag = nextHostKeyTag(); hostKey.vk = vk; hostKey.modifier = chord.modifier;
             hostKey.lease = requestLease; hostKey.generation = identity.generation;
             hostKey.deadline = GetTickCount64() + HostKeyWaitMs;
             // The lease was verified just above on this thread. Register, then
@@ -1106,6 +1175,13 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             hostKey.armed = keys.now();
             phase = Phase::HostKey;
             const ULONG_PTR tag = hostKey.tag;
+            if (chord.modifier) {
+                const UINT inserted = sendShortcut(chord, tag, keys.insert);
+                if (inserted == 4) return;
+                hostKey = HostKey{};
+                if (inserted == 0) { reply(true, "key-not-sent"); return; }
+                closeAfterWrite = true; reply(false, "unknown"); return;
+            }
             const UINT inserted = keys.send(vk, tag, false);
             if (inserted == 2) return;
             hostKey = HostKey{};
