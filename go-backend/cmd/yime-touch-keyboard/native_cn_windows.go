@@ -32,23 +32,24 @@ type nativeCNContract struct {
 	LockKeyTransitions map[string]map[string]string
 }
 type nativeCNContact struct {
-	consumed       bool // A repeat or cancellation owns UP, including any late swipe.
-	grid           *candidateGrid
-	startRow       float64
-	toggle         bool
-	delay          time.Duration
-	moved          bool
-	key, candidate int
-	area           rect
-	x, y           int32
-	left, used     bool
-	mod, layer     string
-	alt            bool
-	stamp          previewStamp
-	delivery       deliveryTicket
-	generation     uint64
-	started        time.Time
-	popup          []nativeCNAction
+	forward, escPopup, escHover bool
+	consumed                    bool // A repeat or cancellation owns UP, including any late swipe.
+	grid                        *candidateGrid
+	startRow                    float64
+	toggle                      bool
+	delay                       time.Duration
+	moved                       bool
+	key, candidate              int
+	area                        rect
+	x, y                        int32
+	left, used                  bool
+	mod, layer                  string
+	alt                         bool
+	stamp                       previewStamp
+	delivery                    deliveryTicket
+	generation                  uint64
+	started                     time.Time
+	popup                       []nativeCNAction
 }
 
 const (
@@ -267,6 +268,10 @@ func (a *ui) nativeDown(id uint32, x, y int32) {
 			shift, alt := v.modifiers()
 			g.layer, g.alt = v.layer(shift, alt), alt
 			g.popup = k.Layers[g.layer].Popup
+			if a.o.InstalledTSF && v.four != nil && k.extra.up.Value == "escape" && len(v.contacts) == 0 {
+				g.escPopup = true
+				g.popup = []nativeCNAction{k.extra.up}
+			}
 			g.started = time.Now()
 			if len(g.popup) > 0 && a.h != 0 {
 				U("SetTimer").Call(a.h, nativeCNPopupTimer, uintptr(g.delay.Milliseconds()), 0)
@@ -303,10 +308,16 @@ func (a *ui) nativeMove(id uint32, x, y int32) {
 			return
 		}
 		if g.popupReady() {
+			if g.escPopup {
+				g.escHover = g.overFloat(x, y)
+			}
 			a.invalidate()
 			return
 		}
 		if a.nativeCN.four != nil && g.key >= 0 {
+			if a.moveDeletion(g, x, y) {
+				return
+			}
 			if math.Hypot(float64(x-g.x), float64(y-g.y)) > .32*float64(g.area.B-g.area.T) {
 				g.moved = true
 			}
@@ -325,8 +336,17 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 	// This also runs inside the host IPC message pump. Never drop the
 	// release of a held key merely because a status/key request is busy.
 	if g := a.nativeCN.contacts[id]; g != nil {
-		if a.hold != nil && a.hold.g == g {
-			a.stopHold()
+		if h := a.hold; h != nil {
+			if h.shift == g {
+				h.g.consumed = true
+				a.stopHold()
+			} else if h.g == g {
+				a.moveDeletion(g, x, y)
+				if h.aiming {
+					g.moved = true
+				}
+				a.stopHold()
+			}
 		}
 		if g.consumed || a.hostBusy {
 			delete(a.nativeCN.contacts, id)
@@ -352,7 +372,9 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 	if g == nil {
 		return
 	}
-	a.nativeMove(id, x, y)
+	if !g.forward {
+		a.nativeMove(id, x, y)
+	}
 	delete(v.contacts, id)
 	defer a.invalidate()
 	if a.edits.trace != nil {
@@ -381,7 +403,8 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 		}
 		return
 	}
-	if a.host != nil && (g.key < 0 || !a.nativeWindowControl(v.spec.Keys[g.key])) {
+	if a.host != nil && (g.key < 0 || !a.nativeWindowControl(v.spec.Keys[g.key]) ||
+		g.escPopup && (g.popupReady() || g.moved)) {
 		a.hostBusy = true
 		defer func() { a.hostBusy = false }()
 		if !a.validateNativeCNHost(g) {
@@ -403,7 +426,17 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 		}
 		return
 	}
+	if g.forward {
+		a.nativeFeedback(a.nativeAction(v.spec.Keys[g.key].extra.up, g.stamp), true)
+		return
+	}
 	if g.popupReady() {
+		if g.escPopup {
+			if g.overFloat(x, y) {
+				a.nativeFeedback(a.nativeAction(g.popup[0], g.stamp), true)
+			}
+			return
+		}
 		for i, p := range g.popup {
 			if inside(a.nativePopupBox(g, i), x, y) {
 				a.nativeFeedback(a.nativeAction(p, g.stamp), true)

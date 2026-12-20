@@ -1059,7 +1059,16 @@ func (a *ui) touch(w, l uintptr) {
 			U("ScreenToClient").Call(a.h, uintptr(unsafe.Pointer(&p)))
 			i := a.s.Hit((float64(p.X)-float64(a.border))/(tk.UnitMM*a.displayPPM()), (float64(p.Y)-float64(a.top))/(tk.UnitMM*a.displayPPM()))
 			mod := false
-			if i >= 0 {
+			if a.o.InstalledTSF && a.nativeCN != nil && a.nativeCN.four != nil {
+				// Use the actual visible Shift key when Windows batches both
+				// contacts into one frame, regardless of their order.
+				for _, k := range a.nativeCN.spec.Keys {
+					if (k.Action.Value == "shiftLeft" || k.Action.Value == "shiftRight") && inside(a.nativeKeyBox(k), p.X, p.Y) {
+						mod = true
+						break
+					}
+				}
+			} else if i >= 0 {
 				action := a.s.View(a.s.Board.Keys[i]).Action
 				mod = action.Type == "shift" || action.Type == "unsupported" && (action.Label == "Ctrl" || action.Label == "Alt")
 			}

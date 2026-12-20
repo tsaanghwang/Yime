@@ -346,7 +346,7 @@ func (c *Client) KeyForAction(key string, action uint64) error {
 // downgrades to an ordinary tap, even if the host is an older version.
 func (c *Client) HeldKey(key string, window, token, started, action uint64) error {
 	switch key {
-	case "Backspace", "ArrowLeft", "ArrowRight", "LineUp", "LineDown":
+	case "Backspace", "Delete", "ArrowLeft", "ArrowRight", "LineUp", "LineDown":
 	default:
 		return errors.New("unsupported repeat key")
 	}

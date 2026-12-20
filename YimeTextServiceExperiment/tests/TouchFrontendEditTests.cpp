@@ -1283,6 +1283,13 @@ void heldKeysRequireLiveContact() {
     f.endpoint->tick();f.expect("delivered",true,4);
     f.key();check(!f.take(VK_LEFT,true) && !f.take(VK_LEFT,false),"ordinary tap still works");
     f.endpoint->tick();f.expect("delivered",true,5);
+    auto forward=[&]{ f.send("key",{{"key","Delete"},{"holdWindow",37u},{"hold",4u},{"holdStart",42u}}); };
+    live=true;forward();
+    check(!f.take(VK_DELETE,true) && !f.take(VK_DELETE,false),"held Delete without modifiers");
+    f.endpoint->tick();f.expect("delivered",true,6);
+    forward();live=false;
+    check(f.take(VK_DELETE,true) && f.take(VK_DELETE,false),"forward deletion stops on release");
+    f.endpoint->tick();f.expect(HoldStopped,true,7);
     check(f.untouched(),"held keys do not mutate text through another route");
 }
 void hostKeysAreDeliveredOnlyAsKeys() {

@@ -210,7 +210,14 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 		fonts.drawCandidate(dc, c.Text, b, max(10, size))
 	}
 	for _, g := range v.contacts {
+		if h := a.hold; h != nil && h.g == g && h.showDel && g.stamp == p.stamp() {
+			a.drawFloatingKey(dc, g, "Del", g.forward)
+		}
 		if !g.popupReady() || g.stamp != p.stamp() {
+			continue
+		}
+		if g.escPopup {
+			a.drawFloatingKey(dc, g, "Esc", g.escHover)
 			continue
 		}
 		for i, item := range g.popup {

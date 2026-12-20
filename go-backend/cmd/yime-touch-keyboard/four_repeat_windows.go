@@ -12,18 +12,23 @@ import (
 const (
 	fourRepeatTimer = 7750
 	repeatInterval  = 40 * time.Millisecond
+	chooseDirection = 400 * time.Millisecond
+	delDwell        = 300 * time.Millisecond
 	holdProperty    = "Yime18u.ActiveHold.v1"
 )
 
 // UI-thread only. Keep the original DOWN, including its immutable TSF ticket.
 // One timer and one outstanding request at most, with no backlog to replay.
 type fourHold struct {
-	id             uint32
-	g              *nativeCNContact
-	action         nativeCNAction
-	next           time.Time
-	token, started uintptr
-	composing      bool
+	id              uint32
+	g               *nativeCNContact
+	action          nativeCNAction
+	next            time.Time
+	token, started  uintptr
+	composing       bool
+	shift           *nativeCNContact
+	shiftID         uint32
+	showDel, aiming bool
 }
 
 func (a *ui) hasLocalInput() bool {
@@ -33,7 +38,7 @@ func (a *ui) hasLocalInput() bool {
 
 func (a *ui) armHold(id uint32, g *nativeCNContact, k nativeCNKey) {
 	if !a.o.InstalledTSF || a.nativeCN.four == nil || a.host == nil || a.tsf == nil ||
-		len(a.nativeCN.contacts) != 1 || k.Action.Kind != "command" || len(g.popup) != 0 ||
+		k.Action.Kind != "command" || len(g.popup) != 0 ||
 		a.preview.fault {
 		return
 	}
@@ -49,6 +54,24 @@ func (a *ui) armHold(id uint32, g *nativeCNContact, k nativeCNKey) {
 	a.holdSerial++
 	started, _, _ := k32.NewProc("GetTickCount64").Call()
 	h := &fourHold{id: id, g: g, action: k.Action, token: a.holdSerial, started: started, next: g.started.Add(fourDelay), composing: composing}
+	// Only a second, live contact on the on-screen Shift qualifies. Never
+	// send a Shift modifier to the application (Shift+Delete may cut).
+	for pid, other := range a.nativeCN.contacts {
+		if pid == id {
+			continue
+		}
+		if k.Action.Value != "backspace" || composing || other.mod != "Shift" ||
+			other.left || other.moved || other.consumed || other.stamp != g.stamp ||
+			other.delivery != g.delivery || other.generation != g.generation || len(a.nativeCN.contacts) != 2 {
+			if k.Action.Value == "backspace" {
+				g.consumed = true
+			}
+			return
+		}
+		h.shiftID, h.shift = pid, other
+		g.forward = true
+		h.action = k.extra.up
+	}
 	a.hold = h
 	a.scheduleHold(fourDelay)
 }
@@ -79,7 +102,12 @@ func (a *ui) stopHold() {
 
 func (a *ui) holdCurrent(h *fourHold) bool {
 	g := h.g
-	return a.hold == h && a.nativeCN.contacts[h.id] == g && len(a.nativeCN.contacts) == 1 &&
+	contacts := a.nativeCN.contacts
+	valid := len(contacts) == 1
+	if h.shift != nil {
+		valid = len(contacts) == 2 && contacts[h.shiftID] == h.shift && !h.shift.left && !h.shift.moved
+	}
+	return a.hold == h && contacts[h.id] == g && valid && !h.aiming &&
 		!g.moved && !g.left && a.cancelGeneration == g.generation && a.autoFocusAllowed() &&
 		!a.preview.fault && a.preview.stamp() == g.stamp && h.composing == a.hasLocalInput() &&
 		a.tsf != nil && a.host.valid(g.delivery)
@@ -87,7 +115,7 @@ func (a *ui) holdCurrent(h *fourHold) bool {
 
 func (a *ui) tickHold(now time.Time) {
 	h := a.hold
-	if h == nil || a.hostBusy {
+	if h == nil || a.hostBusy || h.aiming {
 		return
 	}
 	if now.Before(h.next) {
@@ -97,6 +125,16 @@ func (a *ui) tickHold(now time.Time) {
 	if a.h != 0 {
 		U("KillTimer").Call(a.h, fourRepeatTimer)
 	}
+	if !h.composing && !h.g.consumed && h.action.Value == "backspace" && !h.showDel {
+		// Start the choice interval when the popup actually opens. A delayed
+		// timer must not deliver Backspace while the user is choosing Del.
+		h.showDel = true
+		h.next = now.Add(chooseDirection)
+		a.scheduleHold(chooseDirection)
+		a.invalidate()
+		return
+	}
+	h.showDel = h.g.forward && h.shift == nil
 	h.g.consumed = true // Never convert a rejected repeat to a fresh tap on UP.
 	a.hostBusy = true
 	defer func() { a.hostBusy = false; a.invalidate() }()

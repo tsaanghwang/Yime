@@ -51,6 +51,12 @@ func beginHold(t *testing.T, a *ui, label string) (*fourHold, func()) {
 	if a.hold == nil {
 		t.Fatalf("no hold %q: %s", label, a.touchMessage)
 	}
+	if h := a.hold; h.action.Value == "backspace" && !h.composing {
+		a.tickHold(h.next)
+		if !h.showDel || h.g.consumed {
+			t.Fatal("expected direction choice")
+		}
+	}
 	return a.hold, func() { a.up(1, x, y) }
 }
 func TestFourHoldFiveKeys(t *testing.T) {
@@ -220,6 +226,7 @@ func TestFourHoldStops(t *testing.T) {
 			a.down(0, x, y)
 			h := a.hold
 			up := func() { a.up(0, x, y) }
+			a.tickHold(h.next) // reveal Del, without deleting
 			a.tickHold(h.next)
 			if len(s.hostKeys) != 1 {
 				t.Fatal("first tick")

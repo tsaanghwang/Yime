@@ -188,7 +188,7 @@ func TestHeldKeyContact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"Delete", "PageUp", "LineEnd", "Enter"} {
+	for _, k := range []string{"Escape", "PageUp", "LineEnd", "Enter"} {
 		if c.HeldKey(k, 11, 12, 13, 0) == nil {
 			t.Fatal(k)
 		}
@@ -205,7 +205,10 @@ func TestHeldKeyContact(t *testing.T) {
 		t.Fatal(q)
 	}
 	tr.mutate = nil
-	if c.Key("ArrowLeft") != nil || len(tr.requests) != 3 {
+	if err := c.HeldKey("Delete", 11, 14, 15, 0); err != nil || tr.requests[2]["key"] != "Delete" {
+		t.Fatal("held Delete", err)
+	}
+	if c.Key("ArrowLeft") != nil || len(tr.requests) != 4 {
 		t.Fatal("new tap after cancellation")
 	}
 }

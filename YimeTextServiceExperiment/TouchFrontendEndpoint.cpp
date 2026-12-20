@@ -1049,7 +1049,8 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             require(vk != 0);
             HoldContact contact;
             if (q.size() == 9) {
-                require(vk == VK_BACK || vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN);
+                require(vk == VK_BACK || vk == VK_DELETE || vk == VK_LEFT || vk == VK_RIGHT ||
+                        vk == VK_UP || vk == VK_DOWN);
                 require(q.at("holdWindow").is_number_unsigned() && q.at("hold").is_number_unsigned() &&
                         q.at("holdStart").is_number_unsigned());
                 contact = {reinterpret_cast<HWND>(q.at("holdWindow").get<uint64_t>()),
