@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"unsafe"
 
@@ -27,8 +28,10 @@ func currentHostTarget(own uintptr) hostTarget {
 	return hostTarget{t.Window, t.Focus, pid, uint32(thread)}
 }
 
-// The installed route is chosen once, before discovery. Its only output
-// capability is the verified TSF session, including after a focus change.
+// The installed route is chosen once, before discovery. Confirmed text and the
+// remaining TSF edits use the verified TSF session. Ten navigation and deletion
+// keys without an extending selection go to the application as key events
+// through the same session. An action never changes route after a failure.
 func (a *ui) sendInstalledEdit(t hostTarget, o tk.Output) error {
 	if a.host.current() != t {
 		return hostEditNotSent{fmt.Errorf("绑定目标身份已变化，未发送")}
@@ -39,6 +42,14 @@ func (a *ui) sendInstalledEdit(t hostTarget, o tk.Output) error {
 	text, key, extend, err := tsfEdit(o)
 	if err != nil {
 		return hostEditNotSent{err}
+	}
+	if text == "" && !extend && tsffrontend.HostKey(key) {
+		err = a.sendKey(key)
+		var settled *tsffrontend.KeySettledError
+		if errors.As(err, &settled) {
+			return hostKeySettled{err}
+		}
+		return err
 	}
 	return a.sendEdit(text, key, extend)
 }

@@ -313,10 +313,10 @@ void edits(){
     f.apply({},"End");f.apply({},"Backspace");f.apply({},"Backspace");check(f.m.text==L"A","backspace surrogate pair");
     f.apply(L"\xd83d\xde00" L"B");f.apply({},"Home");f.apply({},"ArrowRight");f.apply({},"Delete");check(f.m.text==L"AB","delete surrogate pair");
     f.apply({},"Home");f.apply({},"Backspace");check(f.m.text==L"AB","document start boundary");
-    check(f.lease->deleteBoundary,"start reports no deletion");
-    f.apply({},"ArrowRight");check(!f.lease->deleteBoundary,"boundary belongs only to one edit");
+    check(f.lease->noOp==Lease::NoOp::DeleteBoundary,"start reports no deletion");
+    f.apply({},"ArrowRight");check(f.lease->noOp==Lease::NoOp::None,"boundary belongs only to one edit");
     f.apply({},"End");f.apply({},"Delete");check(f.m.text==L"AB","document end boundary");
-    check(f.lease->deleteBoundary,"end reports no deletion");
+    check(f.lease->noOp==Lease::NoOp::DeleteBoundary,"end reports no deletion");
 }
 void selectionFailuresAndSelectedBackspace() {
     for(unsigned mode=0;mode<3;++mode) {
@@ -983,6 +983,27 @@ void dispatcherDeleteReadbackAndRecovery() {
 }
 
 void navigationDiagnostics() {
+    for (const bool sync : {false,true}) {
+        DispatcherFixture f;f.context.synchronousEdit=sync;f.bind();
+        uint64_t id=1;
+        for (const auto key : {"ArrowLeft","ArrowRight","LineStart","LineEnd","LineUp","LineDown","PageUp","PageDown"}) {
+            f.send("edit",{{"text",""},{"key",key},{"extend",false}});
+            if(!sync) check(f.endpoint->memoryResponse.is_null() && f.context.drain()==S_OK,"wait for navigation callback");
+            f.endpoint->tick();f.expect("navigation-limit",true,++id);
+            check(!f.m.writes && !f.context.setSelectionCalls && !f.endpoint->closeAfterWrite,"empty TSF store does not move or disconnect");
+        }
+        f.edit();
+        if(!sync) check(f.context.drain()==S_OK,"input after stationary navigation");
+        f.endpoint->tick();f.expect("applied",true,++id);
+        check(f.m.text==L"new" && f.m.writes==1 && f.m.selections==1,"no stale limit or automatic retry");
+    }
+    Fixture selected;selected.m.text=L"ab";selected.m.first=0;selected.m.last=2;
+    selected.apply({},"ArrowRight",true);
+    check(selected.lease->noOp==Lease::NoOp::NavigationLimit && !selected.m.selections &&
+        selected.m.first==0 && selected.m.last==2,"blocked extension preserves selection");
+    selected.apply({},"LineEnd");
+    check(selected.lease->noOp==Lease::NoOp::None && selected.m.selections==1 &&
+        selected.m.first==2 && selected.m.last==2,"stationary active end still collapses selection");
     auto verify=[](const char* key,LONG from,LONG to,const char* stage,bool wrapped=false) {
         resetDiagnostics();DispatcherFixture f;WrappedView view(f.m);
         if(wrapped)f.context.testView=&view;
@@ -990,10 +1011,11 @@ void navigationDiagnostics() {
         f.m.first=f.m.last=from;f.bind();
         f.endpoint->lease->diagnostic.enabled=true;f.endpoint->lease->diagnostic.sink=captureDiagnostic;
         f.send("edit",{{"text",""},{"key",key},{"extend",false}});
-        check(f.context.drain()==S_OK,"navigation callback");f.endpoint->tick();f.expect("applied",true,2);
+        check(f.context.drain()==S_OK,"navigation callback");f.endpoint->tick();
+        f.expect(from==to?"navigation-limit":"applied",true,2);
         check(diagnosticAt(stage).at("action")==key && diagnosticAt(stage).at("actual")==((to>from)-(to<from)) &&
-            diagnosticAt("SetSelection").at("hr")==0 && f.m.first==to && f.m.last==to &&
-            !f.m.writes && f.context.selectionCalls==1 && f.context.setSelectionCalls==1,
+            (from==to || diagnosticAt("SetSelection").at("hr")==0) && f.m.first==to && f.m.last==to &&
+            !f.m.writes && f.context.selectionCalls==1 && f.context.setSelectionCalls==(from==to?0U:1U),
             "record the navigation verb and direction without another selection query");
     };
     verify("ArrowLeft",4,3,"StepShift");verify("ArrowRight",4,5,"StepShift");
@@ -1001,6 +1023,7 @@ void navigationDiagnostics() {
     verify("LineUp",4,1,"RowShift");verify("LineDown",4,7,"RowShift");
     verify("PageUp",4,0,"RowShift");verify("PageDown",4,8,"RowShift");
     verify("LineDown",4,14,"RowHit",true);verify("LineStart",3,3,"RowBoundary");
+    verify("LineStart",10,10,"RowHit",true);
 }
 
 void dispatcherDiagnosticsPreserveV2() {
@@ -1207,6 +1230,157 @@ void dispatcherUnknownAndEligibility() {
     statusUnknown.expect("bind-rejected",false,1,"context-status-unavailable");
     check(!statusUnknown.context.pending && statusUnknown.m.writes==0,"unknown writable status fails closed");
 }
+// The host-key channel with its four Windows calls replaced. No key is sent and
+// no application takes one, so this is no evidence about any real host.
+struct KeyWorld {
+    UINT inserted=2;std::vector<std::pair<WORD,bool>> sends;
+    ULONG_PTR tag=0,extra=0;bool modifier=false;LONGLONG now=1000;
+};
+KeyWorld keyWorld;
+UINT fakeKeySend(WORD vk,ULONG_PTR tag,bool releaseOnly) noexcept {
+    keyWorld.sends.push_back({vk,releaseOnly});keyWorld.tag=tag;return releaseOnly?1:keyWorld.inserted;
+}
+ULONG_PTR fakeKeyExtra() noexcept { return keyWorld.extra; }
+bool fakeKeyModifier() noexcept { return keyWorld.modifier; }
+LONGLONG fakeKeyNow() noexcept { return keyWorld.now; }
+struct KeyFixture : DispatcherFixture {
+    KeyFixture() {
+        keyWorld=KeyWorld{};
+        endpoint->keys.send=fakeKeySend;endpoint->keys.extra=fakeKeyExtra;
+        endpoint->keys.modifierHeld=fakeKeyModifier;endpoint->keys.now=fakeKeyNow;
+        endpoint->keys.frequency=1000; // One tick of the fake clock is one millisecond.
+        m.text=L"keep";bind();
+    }
+    void key(const char* name="ArrowLeft"){send("key",{{"key",name}});}
+    // The application thread takes the registered key after waiting this long.
+    bool take(WORD vk,bool down,LONGLONG waited=0,bool canVeto=true) {
+        keyWorld.extra=keyWorld.tag;keyWorld.now+=waited;
+        const bool eaten=endpoint->hostKeyEvent(vk,down,canVeto);
+        keyWorld.extra=0;return eaten;
+    }
+    bool untouched() const {
+        return m.text==L"keep" && m.writeCalls==0 && m.selections==0 && context.requestCalls==0 && !context.pending;
+    }
+};
+void hostKeysAreDeliveredOnlyAsKeys() {
+    struct Name { const char* name; WORD vk; };
+    const Name names[]{{"ArrowLeft",VK_LEFT},{"ArrowRight",VK_RIGHT},{"LineUp",VK_UP},
+        {"LineDown",VK_DOWN},{"LineStart",VK_HOME},{"LineEnd",VK_END},{"PageUp",VK_PRIOR},{"PageDown",VK_NEXT},
+        {"Backspace",VK_BACK},{"Delete",VK_DELETE}};
+    KeyFixture f;uint64_t id=1;ULONG_PTR previous=0;
+    for(const auto& [name,vk]:names) {
+        f.key(name);
+        check(f.endpoint->memoryResponse.is_null() && keyWorld.sends.size()==id &&
+            keyWorld.sends.back()==std::make_pair(vk,false),"one press and release, no receipt before the host takes it");
+        check((keyWorld.tag&HostKeyMarkMask)==HostKeyMark && (keyWorld.tag&~HostKeyMarkMask)!=0 && keyWorld.tag!=previous,
+            "each action carries its own mark");
+        previous=keyWorld.tag;
+        f.endpoint->tick();check(f.endpoint->memoryResponse.is_null(),"an untaken key is not acknowledged");
+        // Exactly at the limit is still valid. Test and actual callbacks agree.
+        check(!f.take(vk,true,HostKeyValidMs) && !f.take(vk,true,50) && !f.take(vk,false),"a valid key reaches the application");
+        f.endpoint->tick();f.expect("delivered",true,++id);
+        check(f.untouched() && !f.endpoint->closeAfterWrite && f.endpoint->identity.generation==f.boundGeneration,
+            "a host key never becomes a TSF selection or deletion and keeps the session");
+    }
+    f.edit();check(f.context.drain()==S_OK,"text after a key");f.endpoint->tick();f.expect("applied",true,++id);
+    check(f.m.text==L"newkeep" && f.m.writes==1,"confirmed text keeps its TSF route on the same session");
+
+    // Every other key is none of our business; our own stray key is.
+    KeyFixture idle;
+    check(!idle.endpoint->hostKeyEvent(VK_LEFT,true,true) && !idle.endpoint->hostKeyEvent('A',true,true),
+        "hardware and foreign keys pass untouched");
+    keyWorld.extra=HostKeyMark|7;
+    check(idle.endpoint->hostKeyEvent(VK_LEFT,true,true) && idle.endpoint->hostKeyEvent(VK_LEFT,false,true) &&
+        !idle.endpoint->hostKeyEvent(VK_LEFT,true,false),"an unregistered key of ours is withheld where it can be");
+    idle.key();const auto tag=keyWorld.tag;keyWorld.extra=tag+1;
+    check(idle.endpoint->hostKeyEvent(VK_LEFT,true,true),"another action's mark is withheld");
+    keyWorld.extra=tag;check(idle.endpoint->hostKeyEvent(VK_RIGHT,true,true),"the mark does not carry over to another key");
+    check(!idle.take(VK_LEFT,true) && !idle.take(VK_LEFT,false),"the registered key itself is unaffected");
+    idle.endpoint->tick();idle.expect("delivered",true,2);
+    keyWorld.extra=tag;check(idle.endpoint->hostKeyEvent(VK_LEFT,true,true),"a finished mark cannot be used again");
+
+    for(const char* refused:{"Enter","Home","SelectAll",""}) {
+        KeyFixture bad;bool threw=false;
+        try{bad.key(refused);}catch(const std::exception&){threw=true;}
+        check(threw && keyWorld.sends.empty() && bad.untouched(),"only the ten edit keys use the key channel");
+    }
+    KeyFixture shape;bool threw=false;
+    try{shape.send("key",{{"key","ArrowLeft"},{"extend",true}});}catch(const std::exception&){threw=true;}
+    check(threw && keyWorld.sends.empty(),"a key request has exactly its six fields");
+}
+void hostKeysAreWithheldWhenNoLongerValid() {
+    {   KeyFixture f;f.key();
+        check(f.take(VK_LEFT,true,HostKeyValidMs+1) && f.take(VK_LEFT,true) && f.take(VK_LEFT,false),
+            "a key that waited too long is withheld, press and release alike");
+        f.endpoint->tick();f.expect(HostKeyExpired,true,2);
+        check(f.untouched() && !f.endpoint->closeAfterWrite && f.endpoint->identity.generation==f.boundGeneration,
+            "an expired key is a known no-op that keeps the session");
+        f.key("Delete");check(!f.take(VK_DELETE,true,1) && !f.take(VK_DELETE,false),"the next key is judged on its own");
+        f.endpoint->tick();f.expect("delivered",true,3);
+    }
+    {   KeyFixture f;keyWorld.modifier=true;f.key("Delete");
+        f.expect(HostKeyModifier,true,2);check(keyWorld.sends.empty(),"no key is sent under a held modifier");
+        keyWorld.modifier=false;f.key("Delete");keyWorld.modifier=true;
+        check(f.take(VK_DELETE,true) && f.take(VK_DELETE,false),"a modifier pressed before the key is taken withholds it");
+        f.endpoint->tick();f.expect(HostKeyModifier,true,3);check(!f.endpoint->closeAfterWrite,"modifier refusal keeps the session");
+    }
+    {   KeyFixture f;f.key();
+        changingIdentity=fakeForeground();changingIdentity.focus=reinterpret_cast<HWND>(3);
+        f.endpoint->lease->foreground=changedForeground;
+        check(f.take(VK_LEFT,true) && f.take(VK_LEFT,false),"a key taken after the focus moved is withheld");
+        f.endpoint->tick();f.expect("key-rejected",false,2,"focus-changed");
+        check(f.untouched() && f.endpoint->closeAfterWrite && !f.endpoint->lease->active,
+            "a withheld key ends the session without touching the document");
+    }
+    {   KeyFixture f;f.key();f.endpoint->invalidate();
+        check(f.take(VK_LEFT,true) && f.take(VK_LEFT,false),"a key registered before a revocation is withheld");
+        f.endpoint->tick();f.expect("key-rejected",false,2,"lease-inactive");
+        check(f.endpoint->memoryResponse.at("generation").get<uint64_t>()>f.boundGeneration,"the reply names the new generation");
+    }
+    {   KeyFixture f;++f.boundGeneration;f.key();
+        f.expect("key-rejected",false,2,"stale-generation");
+        check(keyWorld.sends.empty() && f.endpoint->closeAfterWrite,"a stale request sends no key");
+    }
+    {   KeyFixture f;f.key();const auto tag=keyWorld.tag;f.endpoint->listen();
+        keyWorld.extra=tag;
+        check(f.endpoint->hostKeyEvent(VK_LEFT,true,true) && f.endpoint->memoryResponse.is_null(),
+            "a key outliving its connection is withheld and unreported");
+    }
+}
+void hostKeyOutcomeIsUnknownUnlessObserved() {
+    {   KeyFixture f;keyWorld.inserted=0;f.key();f.expect("key-not-sent",true,2);
+        check(keyWorld.sends.size()==1 && !f.endpoint->closeAfterWrite && !f.endpoint->hostKey.tag,
+            "a refused injection is a known no-op");
+    }
+    {   KeyFixture f;keyWorld.inserted=1;f.key();f.expect("unknown",false,2);
+        check(keyWorld.sends.size()==2 && keyWorld.sends[1]==std::make_pair(WORD(VK_LEFT),true) && f.endpoint->closeAfterWrite,
+            "a half-sent key is released once and never reported as known");
+        keyWorld.extra=keyWorld.tag;
+        check(f.endpoint->hostKeyEvent(VK_LEFT,true,true),"the half-sent press is withheld if it arrives here");
+    }
+    {   KeyFixture f;f.key();f.endpoint->tick();
+        check(f.endpoint->memoryResponse.is_null(),"waiting is not an outcome");
+        f.endpoint->hostKey.deadline=0;f.endpoint->tick();f.expect("unknown",false,2);
+        check(f.endpoint->closeAfterWrite && f.untouched(),"a key no callback saw may have gone anywhere");
+    }
+    {   KeyFixture f;f.key();
+        check(!f.take(VK_LEFT,false),"a release without its press");
+        f.endpoint->tick();f.expect("unknown",false,2);
+    }
+    {   // An observer that cannot withhold the key cannot make a refusal true.
+        KeyFixture f;f.key();
+        check(!f.take(VK_LEFT,true,HostKeyValidMs+1,false) && !f.take(VK_LEFT,false,0,false),"a trace only watches");
+        f.endpoint->tick();f.expect("unknown",false,2);
+        KeyFixture seen;seen.key();
+        check(!seen.take(VK_LEFT,true,1,false) && !seen.take(VK_LEFT,false,0,false),"a valid key seen only by the trace");
+        seen.endpoint->tick();seen.expect("delivered",true,2);
+        // The trace runs first. The decision it made also binds the key sink.
+        KeyFixture both;both.key();
+        check(!both.take(VK_LEFT,true,HostKeyValidMs+1,false) && both.take(VK_LEFT,true,-HostKeyValidMs) &&
+            both.take(VK_LEFT,false),"one decision per key, however often it is seen");
+        both.endpoint->tick();both.expect(HostKeyExpired,true,2);
+    }
+}
 }
 static void trayFocusIsDisplayOnly() {
     DispatcherFixture f;
@@ -1240,6 +1414,7 @@ int main() {
         pendingDiagnosticPollsStayQuietUntilRejection();rejectedEditDoesNotInheritPreviousDiagnosticResult();
         diagnosticEnvironmentRequiresExactOptIn();diagnosticBudgetIsSharedAndFailureSafe();
         actualDispatcherV2Contract();dispatcherStaleIdentityAndNoRevival();dispatcherUnknownAndEligibility();
+        hostKeysAreDeliveredOnlyAsKeys();hostKeysAreWithheldWhenNoLongerValid();hostKeyOutcomeIsUnknownUnlessObserved();
         check(moduleRefs==0,"module lifetime leak");
         std::cout<<"PASS frontend edits: memory TSF, actual profile/thread eligibility queries, actual v2 dispatcher/status/epochs, "
             "A-B-A revocation, Unicode, selection/limited-range characterization, request/callback completion, "

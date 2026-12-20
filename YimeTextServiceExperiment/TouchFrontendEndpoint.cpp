@@ -201,7 +201,9 @@ struct Lease {
     DWORD thread = GetCurrentThreadId();
     HWND window = nullptr;
     HWND focus = nullptr;
-    bool active = false, completed = false, attempted = false, deleteBoundary = false;
+    bool active = false, completed = false, attempted = false;
+    enum class NoOp { None, DeleteBoundary, NavigationLimit };
+    NoOp noOp = NoOp::None;
     HRESULT outcome = E_PENDING;
     mutable td::Recorder diagnostic;
     ForegroundIdentity (*foreground)() noexcept = foregroundIdentity;
@@ -259,7 +261,7 @@ const char* sessionRejection(const SessionIdentity& identity, const std::shared_
 
 // Navigation/deletion use Unicode scalar boundaries, not half a surrogate pair.
 HRESULT step(ITfRange* range, TfEditCookie cookie, int direction, td::Recorder* diagnostic = nullptr,
-             LONG* deletionShift = nullptr) {
+             LONG* actualShift = nullptr) {
     ComPtr<ITfRange> probe; HRESULT hr = range->Clone(&probe);
     observe(diagnostic, {td::Stage::Clone, hr, true}); if (FAILED(hr)) return hr;
     LONG moved = 0;
@@ -275,9 +277,9 @@ HRESULT step(ITfRange* range, TfEditCookie cookie, int direction, td::Recorder* 
     else hr = range->ShiftEnd(cookie, width, &moved, nullptr);
     observe(diagnostic, {td::Stage::StepShift, hr, true, direction < 0 ? -width : width, moved, count, 0, width == 2});
     if (SUCCEEDED(hr)) {
-        if (deletionShift) {
+        if (actualShift) {
             if (moved != 0 && moved != direction * width) return E_UNEXPECTED;
-            *deletionShift = moved;
+            *actualShift = moved;
         }
         hr = range->Collapse(cookie, direction < 0 ? TF_ANCHOR_START : TF_ANCHOR_END);
         observe(diagnostic, {td::Stage::Collapse, hr, true, 0, 0, 0, 0, direction < 0 ? TF_ANCHOR_START : TF_ANCHOR_END});
@@ -299,6 +301,79 @@ bool lineNavigation(std::string_view key) noexcept {
     return key=="LineUp" || key=="LineDown" || key=="LineStart" || key=="LineEnd" ||
            key=="PageUp" || key=="PageDown";
 }
+
+// Ten edit keys the application interprets itself. They are handed over as key
+// events on the host thread, never as a TSF selection or deletion. Text keeps
+// its TSF route. An action never moves to the other route after a failure.
+WORD hostKeyCode(std::string_view key) noexcept {
+    if (key == "ArrowLeft") return VK_LEFT;
+    if (key == "ArrowRight") return VK_RIGHT;
+    if (key == "LineUp") return VK_UP;
+    if (key == "LineDown") return VK_DOWN;
+    if (key == "LineStart") return VK_HOME;
+    if (key == "LineEnd") return VK_END;
+    if (key == "PageUp") return VK_PRIOR;
+    if (key == "PageDown") return VK_NEXT;
+    if (key == "Backspace") return VK_BACK;
+    if (key == "Delete") return VK_DELETE;
+    return 0;
+}
+// The high half marks a key issued by this product. The low half names one
+// registered action. This identifies our own key. It is not a credential.
+static_assert(sizeof(ULONG_PTR) == 8, "host keys require a native 64-bit text service");
+constexpr ULONG_PTR HostKeyMark = static_cast<ULONG_PTR>(0x59494D45ull << 32);
+constexpr ULONG_PTR HostKeyMarkMask = static_cast<ULONG_PTR>(0xFFFFFFFFull << 32);
+// Experimental value. Counted from registration to the moment the host thread
+// takes the press. It bounds how long a queued key may wait. It cannot prove
+// that the application kept its focus during that time.
+constexpr LONGLONG HostKeyValidMs = 10;
+constexpr ULONGLONG HostKeyWaitMs = 1000;
+constexpr const char* HostKeyExpired = "key-expired";
+constexpr const char* HostKeyModifier = "key-modifier-held";
+
+UINT sendHostKey(WORD vk, ULONG_PTR tag, bool releaseOnly) noexcept {
+    INPUT events[2]{};
+    const WORD scan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+    const DWORD extended = vk == VK_BACK ? 0 : KEYEVENTF_EXTENDEDKEY;
+    for (int i = 0; i < 2; ++i) {
+        events[i].type = INPUT_KEYBOARD;
+        events[i].ki.wVk = vk; events[i].ki.wScan = scan;
+        events[i].ki.dwFlags = extended | (i ? KEYEVENTF_KEYUP : 0);
+        events[i].ki.dwExtraInfo = tag;
+    }
+    return releaseOnly ? SendInput(1, events + 1, sizeof(INPUT)) : SendInput(2, events, sizeof(INPUT));
+}
+ULONG_PTR hostKeyExtra() noexcept { return static_cast<ULONG_PTR>(GetMessageExtraInfo()); }
+// A held physical modifier would turn Delete into Cut or an arrow into a selection.
+bool hostModifierHeld() noexcept {
+    for (const int vk : {VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN})
+        if ((GetAsyncKeyState(vk) | GetKeyState(vk)) & 0x8000) return true;
+    return false;
+}
+LONGLONG hostKeyNow() noexcept { LARGE_INTEGER v{}; QueryPerformanceCounter(&v); return v.QuadPart; }
+LONGLONG hostKeyFrequency() noexcept {
+    LARGE_INTEGER v{}; QueryPerformanceFrequency(&v); return v.QuadPart > 0 ? v.QuadPart : 1;
+}
+// Replaced only by the memory test. The installed service uses the defaults.
+struct HostKeyPlatform {
+    UINT (*send)(WORD, ULONG_PTR, bool) noexcept = sendHostKey;
+    ULONG_PTR (*extra)() noexcept = hostKeyExtra;
+    bool (*modifierHeld)() noexcept = hostModifierHeld;
+    LONGLONG (*now)() noexcept = hostKeyNow;
+    LONGLONG frequency = hostKeyFrequency();
+};
+struct HostKey {
+    enum class Decision { Pending, Allow, Veto };
+    ULONG_PTR tag = 0;
+    WORD vk = 0;
+    LONGLONG armed = 0;
+    ULONGLONG deadline = 0;
+    std::shared_ptr<Lease> lease;
+    uint64_t generation = 0;
+    Decision decision = Decision::Pending;
+    const char* why = nullptr;
+    bool down = false, downEaten = false, up = false;
+};
 
 LONG pageRows(const RECT& area, const RECT& caret) noexcept {
     const auto height = static_cast<long long>(area.bottom) - area.top;
@@ -334,7 +409,8 @@ LONG visibleSpan(ITfContextView* view, TfEditCookie cookie, const RECT& area, co
 // Compute a destination before a single SetSelection. View geometry is
 // optional; no host text or coordinates leave the current edit session.
 HRESULT navigateRows(ITfContext* context, ComPtr<ITfRange>& caret, TfEditCookie cookie,
-                     std::string_view key, td::Recorder* diagnostic) noexcept {
+                     std::string_view key, td::Recorder* diagnostic, bool& changed) noexcept {
+    changed=false;
     const bool page = key=="PageUp" || key=="PageDown";
     const bool back = key=="LineUp" || key=="LineStart" || key=="PageUp";
     const bool edge = key=="LineStart" || key=="LineEnd";
@@ -367,6 +443,7 @@ HRESULT navigateRows(ITfContext* context, ComPtr<ITfRange>& caret, TfEditCookie 
                 dest.top<=pt.y && pt.y<dest.bottom &&
                 (edge || (back ? dest.bottom<=box.top : dest.top>=box.bottom))) {
                 caret=std::move(hit);
+                changed=order!=0;
                 observe(diagnostic, {td::Stage::RowHit, S_OK, true, back ? -1 : 1, (order>0)-(order<0)});
                 return S_OK;
             }
@@ -451,6 +528,7 @@ HRESULT navigateRows(ITfContext* context, ComPtr<ITfRange>& caret, TfEditCookie 
     // Report direction only. No offsets, document text or extra host queries.
     observe(diagnostic, {td::Stage::RowShift, hr, true, target<at ? -1 : 1, (moved>0)-(moved<0)});
     if (hr!=S_OK || moved!=target-at) return E_FAIL;
+    changed=true;
     return caret->Collapse(cookie,target<at ? TF_ANCHOR_START : TF_ANCHOR_END);
 }
 
@@ -473,7 +551,7 @@ public:
     STDMETHODIMP DoEditSession(TfEditCookie cookie) override {
         HRESULT hr = E_ABORT;
         auto* diagnostic = &lease_->diagnostic;
-        lease_->deleteBoundary = false;
+        lease_->noOp = Lease::NoOp::None;
         observe(diagnostic, {td::Stage::Callback});
         // This check is deliberately inside the actual edit callback.
         if (lease_->valid(diagnostic)) { lease_->attempted = true; hr = apply(cookie); }
@@ -559,9 +637,19 @@ private:
                 return hr;
             } catch (...) {return E_OUTOFMEMORY;}
         }
+        // The host may expose only a fragment of its document. A stationary
+        // target proves no movement here, not a visible document boundary.
+        auto stationary = [&]() -> HRESULT {
+            if (!lease_->valid(diagnostic)) return E_ABORT;
+            lease_->noOp = Lease::NoOp::NavigationLimit;
+            return S_OK;
+        };
         if (lineNavigation(key_)) {
             if (collapse(range.Get(),selection.style.ase==TF_AE_START?TF_ANCHOR_START:TF_ANCHOR_END)!=S_OK) return E_FAIL;
-            if (navigateRows(context,range,cookie,key_,diagnostic)!=S_OK) return E_FAIL;
+            bool changed=false;
+            if (navigateRows(context,range,cookie,key_,diagnostic,changed)!=S_OK) return E_FAIL;
+            // Collapsing an existing selection is itself a real edit.
+            if (empty && !changed) return stationary();
             return select(range.Get(),TF_AE_NONE);
         }
         if (key_ == "SelectAll") {
@@ -593,7 +681,7 @@ private:
                     if (!lease_->valid(diagnostic)) return E_ABORT;
                     // A TSF boundary can be inside the visible document.
                     // Report the verified no-op separately from a deletion.
-                    lease_->deleteBoundary = true;
+                    lease_->noOp = Lease::NoOp::DeleteBoundary;
                     return S_OK;
                 }
                 hr = key_ == "Backspace" ? range->ShiftStartToRange(cookie, edge.Get(), TF_ANCHOR_START)
@@ -621,7 +709,11 @@ private:
         if (key_ == "Home" || key_ == "End") {
             // Defined as document boundaries for this TSF route, independent of visual wrapping.
             caret.Reset(); hr = back ? context->GetStart(cookie, &caret) : context->GetEnd(cookie, &caret);
-        } else if (empty || extend_) hr = step(caret.Get(), cookie, back ? -1 : 1, diagnostic);
+        } else if (empty || extend_) {
+            LONG moved=0;
+            hr = step(caret.Get(), cookie, back ? -1 : 1, diagnostic, &moved);
+            if (hr==S_OK && !moved) return stationary();
+        }
         if (FAILED(hr)) return hr;
         if (!extend_) return select(caret.Get(), TF_AE_END);
         ComPtr<ITfRange> anchor; hr = clone(range.Get(), &anchor); if (FAILED(hr)) return hr;
@@ -642,7 +734,10 @@ private:
 }
 
 struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendEndpoint::Impl> {
-    enum class Phase { Connecting, Reading, Editing, Writing };
+    enum class Phase { Connecting, Reading, Editing, HostKey, Writing };
+    HostKeyPlatform keys;
+    HostKey hostKey;
+    uint32_t hostKeySerial = 0;
     ComPtr<ITfThreadMgr> manager;
     TfClientId client;
     HWND window = nullptr;
@@ -707,11 +802,57 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
     void invalidate() noexcept {
         if (lease && lease->active) { lease->active = false; identity.advance(); }
     }
+    ULONG_PTR nextHostKeyTag() noexcept {
+        if (!hostKeySerial) hostKeySerial = static_cast<uint32_t>(keys.now()) ^
+            (GetCurrentProcessId() * 2654435761u) ^ (GetCurrentThreadId() * 40503u);
+        hostKeySerial = hostKeySerial * 1664525u + 1013904223u;
+        if (!hostKeySerial) hostKeySerial = 1;
+        return HostKeyMark | hostKeySerial;
+    }
+    // Decide once, when the host thread first takes the registered key. The
+    // release always follows the decision made for its press.
+    void decideHostKey() noexcept {
+        const ULONG_PTR tag = hostKey.tag;
+        const auto keyLease = hostKey.lease;
+        const LONGLONG elapsed = keys.now() - hostKey.armed;
+        const char* why = nullptr;
+        if (!keyLease || lease != keyLease || !keyLease->active || identity.generation != hostKey.generation)
+            why = "lease-inactive";
+        else if (elapsed < 0 || elapsed > HostKeyValidMs * keys.frequency / 1000) why = HostKeyExpired;
+        else if (keys.modifierHeld()) why = HostKeyModifier;
+        else why = keyLease->rejection();
+        // The host calls above may reenter a revocation that retires this key.
+        if (hostKey.tag != tag) return;
+        hostKey.why = why;
+        hostKey.decision = why ? HostKey::Decision::Veto : HostKey::Decision::Allow;
+    }
+    // Runs on the host thread while it takes a key message. Returns whether the
+    // key must not reach the application. A trace observer can only watch.
+    bool hostKeyEvent(WPARAM vk, bool down, bool canVeto) noexcept {
+        const ULONG_PTR extra = keys.extra();
+        if ((extra & HostKeyMarkMask) != HostKeyMark) return false;
+        // Ours, but not the action registered here: late, retired, or taken by
+        // another thread. It must not edit this document.
+        if (!hostKey.tag || extra != hostKey.tag || vk != hostKey.vk) return canVeto;
+        if (hostKey.decision == HostKey::Decision::Pending) {
+            decideHostKey();
+            if (hostKey.tag != extra) return canVeto;
+        }
+        const bool veto = hostKey.decision == HostKey::Decision::Veto;
+        if (down) {
+            hostKey.down = true;
+            if (veto && canVeto) hostKey.downEaten = true;
+        } else {
+            hostKey.up = true;
+        }
+        return veto && canVeto;
+    }
     void closePipe() noexcept {
         if (diagnosticEdit && lease) lease->diagnostic.emit({td::Stage::Disconnect,
             diagnosticRequested ? lease->outcome : E_PENDING, diagnosticRequested && lease->completed,
             0, 0, 0, 0, diagnosticRequested && lease->attempted, diagnosticRequested && lease->completed});
         invalidate(); lease.reset();
+        hostKey = HostKey{}; // A key that arrives later is no longer registered here.
         if (pipe != INVALID_HANDLE_VALUE) {
             if (pending) { CancelIoEx(pipe, &io); DWORD count = 0; GetOverlappedResult(pipe, &io, &count, TRUE); }
             CloseHandle(pipe); pipe = INVALID_HANDLE_VALUE;
@@ -849,9 +990,32 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         const auto why = sessionRejection(identity, requestLease, q, diagnostic);
         if (lease != requestLease) return;
         if (why) {
-            closeAfterWrite = true; reply(false, "failed", why); return;
+            closeAfterWrite = true; reply(false, op == "key" ? "key-rejected" : "failed", why); return;
         }
         if (op == "close") { require(q.size() == 5); closeAfterWrite = true; reply(true, "closed"); invalidate(); return; }
+        if (op == "key") {
+            require(q.size() == 6 && q.at("key").is_string());
+            const WORD vk = hostKeyCode(q.at("key").get_ref<const std::string&>());
+            require(vk != 0);
+            if (keys.modifierHeld()) { reply(true, HostKeyModifier); return; }
+            hostKey = HostKey{};
+            hostKey.tag = nextHostKeyTag(); hostKey.vk = vk;
+            hostKey.lease = requestLease; hostKey.generation = identity.generation;
+            hostKey.deadline = GetTickCount64() + HostKeyWaitMs;
+            // The lease was verified just above on this thread. Register, then
+            // send at once, so the key waits as briefly as the host allows.
+            hostKey.armed = keys.now();
+            phase = Phase::HostKey;
+            const ULONG_PTR tag = hostKey.tag;
+            const UINT inserted = keys.send(vk, tag, false);
+            if (inserted == 2) return;
+            hostKey = HostKey{};
+            if (inserted == 0) { reply(true, "key-not-sent"); return; }
+            // Only the press entered the input stream. Release our own key
+            // once. An unregistered mark is refused when it is taken.
+            keys.send(vk, tag, true);
+            closeAfterWrite = true; reply(false, "unknown"); return;
+        }
         require(op == "edit" && q.size() == 8);
         const auto text = q.at("text").get<std::string>();
         auto key = q.at("key").get<std::string>();
@@ -915,8 +1079,24 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
                 if (!lease || !lease->completed) return;
                 const bool ok = lease->active && lease->outcome == S_OK;
                 closeAfterWrite = !ok;
-                const char* success = lease->deleteBoundary ? "delete-boundary" : "applied";
+                const char* success = "applied";
+                if (lease->noOp == Lease::NoOp::DeleteBoundary) success = "delete-boundary";
+                if (lease->noOp == Lease::NoOp::NavigationLimit) success = "navigation-limit";
                 reply(ok, ok ? success : lease->attempted ? "unknown" : "failed"); return;
+            }
+            if (phase == Phase::HostKey) {
+                if (!hostKey.up && GetTickCount64() <= hostKey.deadline) return;
+                const HostKey key = hostKey;
+                hostKey = HostKey{};
+                // Delivered means this thread took the press and let it through.
+                // What the application does with the key is its own behaviour.
+                if (key.decision == HostKey::Decision::Allow && key.down) { reply(true, "delivered"); return; }
+                if (key.decision == HostKey::Decision::Veto && key.downEaten) {
+                    if (key.why == HostKeyExpired || key.why == HostKeyModifier) { reply(true, key.why); return; }
+                    closeAfterWrite = true; reply(false, "key-rejected", key.why); return;
+                }
+                // Never observed here, or observed without the means to stop it.
+                closeAfterWrite = true; reply(false, "unknown"); return;
             }
 #ifdef YIME_TOUCH_FRONTEND_MEMORY_TEST
             if (memoryOnly) return;
@@ -970,4 +1150,10 @@ void TouchFrontendEndpoint::SetThreadFocus(bool focused) noexcept {
     impl_->eligibility->threadFocused = focused;
     impl_->publishTrayFocus();
     impl_->invalidate();
+}
+bool TouchFrontendEndpoint::OnHostKey(WPARAM key, bool down) noexcept {
+    return impl_->hostKeyEvent(key, down, true);
+}
+void TouchFrontendEndpoint::TraceHostKey(WPARAM key, bool down) noexcept {
+    impl_->hostKeyEvent(key, down, false);
 }

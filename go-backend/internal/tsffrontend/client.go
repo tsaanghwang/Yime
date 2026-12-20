@@ -1,5 +1,7 @@
 // Package tsffrontend delivers final edits to the activated independent 18u TIP.
-// It never synthesizes input and never retries a mutation after unknown outcome.
+// Text is committed through TSF. Ten navigation and deletion keys are handed to
+// the application as key events by the TIP on the host thread. A mutation is
+// never retried after an unknown outcome and never moved to the other route.
 package tsffrontend
 
 import (
@@ -16,6 +18,56 @@ import (
 // ErrDeleteBoundary confirms a no-op in the current TSF range. The host
 // may display additional text outside that range. The session remains valid.
 var ErrDeleteBoundary = errors.New("当前输入区未提供可删文字，未删除")
+
+// ErrNavigationLimit means no new position was available within the TSF
+// range. It does not establish that the visible document ends here.
+var ErrNavigationLimit = errors.New("当前输入区未提供可移动位置")
+
+// Host-key no-ops. The key never reached the application and the session
+// remains valid. The user decides whether to tap again; nothing is resent.
+var (
+	ErrKeyExpired      = errors.New("应用暂时没有响应，按键未送达")
+	ErrKeyModifierHeld = errors.New("实体键盘的修饰键被按住，按键未送达")
+	ErrKeyNotSent      = errors.New("系统没有接受这次按键，按键未送达")
+)
+
+// KeySettledError ends a session whose host-key outcome is known. Delivered
+// reports whether the application received the key. It never requires review.
+type KeySettledError struct {
+	Delivered bool
+	Reason    string
+}
+
+func (e *KeySettledError) Error() string {
+	if e.Delivered {
+		return "按键已交给应用；输入目标随后变化，等待当前正文"
+	}
+	return "输入目标已变化，按键未送达：" + e.Reason
+}
+
+// HostKey reports the edit keys the application interprets itself. They are
+// delivered as key events, never as TSF selection or deletion.
+func HostKey(key string) bool {
+	switch key {
+	case "ArrowLeft", "ArrowRight", "LineUp", "LineDown", "LineStart", "LineEnd", "PageUp", "PageDown", "Backspace", "Delete":
+		return true
+	}
+	return false
+}
+
+// ConfirmedNoOp matches only the operation for which no write was issued.
+func ConfirmedNoOp(key string, err error) bool {
+	if HostKey(key) && (err == ErrKeyExpired || err == ErrKeyModifierHeld || err == ErrKeyNotSent) {
+		return true
+	}
+	switch key {
+	case "Backspace", "Delete":
+		return err == ErrDeleteBoundary
+	case "ArrowLeft", "ArrowRight", "LineUp", "LineDown", "LineStart", "LineEnd", "PageUp", "PageDown":
+		return err == ErrNavigationLimit
+	}
+	return false
+}
 
 type Transport interface {
 	Exchange([]byte) ([]byte, error)
@@ -73,6 +125,13 @@ func (c *Client) call(operation string, fields map[string]any, outcome string, a
 				event.Operation = "other-edit"
 			}
 		}
+		if operation == "key" {
+			// Labels only. The trace never carries the request itself.
+			event.Operation = "host-key"
+			if fields["key"] == "Backspace" {
+				event.Operation = "backspace"
+			}
+		}
 	}
 	if c.closed {
 		c.record(event, "closed")
@@ -105,8 +164,8 @@ func (c *Client) call(operation string, fields map[string]any, outcome string, a
 	stage = "transport-error"
 	raw, err = c.transport.Exchange(append(raw, '\n'))
 	if err != nil {
-		if operation == "edit" {
-			return fail(fmt.Errorf("TSF edit result unknown; no replay: %w", err))
+		if operation == "edit" || operation == "key" {
+			return fail(fmt.Errorf("TSF %s result unknown; no replay: %w", operation, err))
 		}
 		return fail(fmt.Errorf("TSF %s transport failed; no replay: %w", operation, err))
 	}
@@ -125,16 +184,54 @@ func (c *Client) call(operation string, fields map[string]any, outcome string, a
 	}
 	event.ReplyGeneration = r.Generation
 	event.ActivationChanged = operation != "bind" && r.ActivationID != c.activationID
+	changed := operation != "bind" && (r.ActivationID != c.activationID || r.Generation != c.generation)
+	if operation == "key" {
+		// The TIP reports what happened to this one key. A known outcome never
+		// needs review, including when the target changed right afterwards.
+		delivered := r.OK && r.Outcome == "delivered" && r.Reason == ""
+		rejected := !r.OK && r.Outcome == "key-rejected" && knownStatusReason(r.Reason)
+		var noOp error
+		if r.OK && r.Reason == "" {
+			switch r.Outcome {
+			case "key-expired":
+				noOp = ErrKeyExpired
+			case "key-modifier-held":
+				noOp = ErrKeyModifierHeld
+			case "key-not-sent":
+				noOp = ErrKeyNotSent
+			}
+		}
+		switch {
+		case rejected:
+			stage = "key-rejected"
+			return fail(&KeySettledError{Reason: r.Reason})
+		case (delivered || noOp != nil) && changed:
+			stage = "key-settled"
+			return fail(&KeySettledError{Delivered: delivered, Reason: "identity-changed"})
+		case noOp != nil:
+			c.record(event, r.Outcome)
+			return noOp
+		}
+	}
 	// A new activation or context generation is never adopted from a response.
 	// Only a fresh bind may establish an identity for future user actions.
-	if operation != "bind" && (r.ActivationID != c.activationID || r.Generation != c.generation) {
+	if changed {
 		stage = "identity-changed"
 		return fail(fmt.Errorf("TSF %s identity changed; session stopped, no replay", operation))
 	}
-	if operation == "edit" && (fields["key"] == "Backspace" || fields["key"] == "Delete") &&
-		r.OK && r.Outcome == "delete-boundary" && r.Reason == "" {
-		c.record(event, r.Outcome)
-		return ErrDeleteBoundary
+	if operation == "edit" && fields["text"] == "" && r.OK && r.Reason == "" {
+		var noOp error
+		switch r.Outcome {
+		case "delete-boundary":
+			noOp = ErrDeleteBoundary
+		case "navigation-limit":
+			noOp = ErrNavigationLimit
+		}
+		key, _ := fields["key"].(string)
+		if noOp != nil && ConfirmedNoOp(key, noOp) {
+			c.record(event, r.Outcome)
+			return noOp
+		}
 	}
 	if !r.OK || r.Outcome != outcome || r.Reason != "" {
 		stage = "unconfirmed"
@@ -225,6 +322,19 @@ func (c *Client) EditForAction(text, key string, extend bool, action uint64) err
 		return errors.New("unsupported TSF selection modifier")
 	}
 	return c.call("edit", map[string]any{"text": text, "key": key, "extend": extend}, "applied", action)
+}
+
+// Key asks the TIP to hand one edit key to the application. The TIP checks the
+// target when the host thread takes the key. Nil means the application received
+// it. What the application then does with the key is its own behaviour.
+func (c *Client) Key(key string) error {
+	return c.KeyForAction(key, 0)
+}
+func (c *Client) KeyForAction(key string, action uint64) error {
+	if !HostKey(key) {
+		return errors.New("unsupported host key")
+	}
+	return c.call("key", map[string]any{"key": key}, "delivered", action)
 }
 func (c *Client) Close() error {
 	c.mu.Lock()

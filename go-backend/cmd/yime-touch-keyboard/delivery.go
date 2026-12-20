@@ -11,6 +11,10 @@ import (
 // classification. Transport errors and native edit replies remain conservative.
 type hostEditNotSent struct{ error }
 
+// The TIP reported what happened to one host key and the session then ended.
+// The outcome is known, so the next target is discovered without review.
+type hostKeySettled struct{ error }
+
 // A delivery epoch is established by an explicit bind or a verified TIP
 // discovery, never inferred from an UP or an edit response.
 type hostTarget struct {
@@ -80,13 +84,18 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 	// Consume before calling the OS. A failed/partial/unknown send is never replayed.
 	g.seen[id] = true
 	if err := g.send(t.target, o); err != nil {
-		if err == tsffrontend.ErrDeleteBoundary && (o.Key == "Backspace" || o.Key == "Delete") && o.Text == "" && g.valid(t) {
+		if o.Text == "" && tsffrontend.ConfirmedNoOp(o.Key, err) && g.valid(t) {
 			g.last = err.Error()
 			return err
 		}
 		var notSent hostEditNotSent
 		if errors.As(err, &notSent) {
 			g.invalidate("目标在提交前变化；未发送，旧动作已取消")
+			return err
+		}
+		var settled hostKeySettled
+		if errors.As(err, &settled) {
+			g.invalidate(err.Error())
 			return err
 		}
 		g.blocked = true

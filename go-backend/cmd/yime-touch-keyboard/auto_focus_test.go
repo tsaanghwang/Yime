@@ -28,6 +28,11 @@ func (s *focusTestSession) Edit(string, string, bool) error {
 	return nil
 }
 
+func (s *focusTestSession) Key(string) error {
+	s.edits.Add(1)
+	return nil
+}
+
 func (s *focusTestSession) Close() error {
 	s.closes.Add(1)
 	if s.closed != nil {

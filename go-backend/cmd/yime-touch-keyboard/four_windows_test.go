@@ -4,12 +4,15 @@ package main
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/tsaanghwang/Yime/go-backend/internal/tsffrontend"
 )
 
 func TestFourInstalledActions(t *testing.T) {
@@ -38,6 +41,10 @@ func TestFourInstalledActions(t *testing.T) {
 	if got := fmt.Sprint(s.texts); got != "[a  q q  ÷ ]" || fmt.Sprint(s.keys) != "[ PairDouble   Backspace  LineUp]" || s.edits != 7 || len(a.preview.editor.text) != 0 {
 		t.Fatalf("%q %q %s", s.texts, s.keys, a.touchMessage)
 	}
+	// Paired marks and text stay TSF edits. Only the edit keys are key events.
+	if fmt.Sprint(s.hostKeys) != "[Backspace LineUp]" {
+		t.Fatalf("wrong route: %v", s.hostKeys)
+	}
 	tap("英文")
 	for _, lang := range []string{"中文", "英文"} {
 		before := s.edits
@@ -56,10 +63,72 @@ func TestFourInstalledActions(t *testing.T) {
 	if s.edits != 23 || a.preview.snapshot.State.RawInput == "" {
 		t.Fatal("raw codes must not go to host")
 	}
+	if len(s.hostKeys) != 18 {
+		t.Fatalf("navigation must use the key route: %v", s.hostKeys)
+	}
 	a.autoFocusChanged()
 	tap("strip.b")
 	if s.edits != 23 || a.preview.snapshot.State.RawInput != "" {
 		t.Fatal("focus loss did not revoke composition")
+	}
+}
+
+// The application owns what a delivered key does. The frontend only separates
+// delivered, known not delivered, and unknown.
+func TestFourHostKeyOutcomes(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	first, second := &autoUITestSession{}, &autoUITestSession{}
+	next := frontendSession(first)
+	a, _ := autoUIFixture(t, func(hostTarget) (frontendSession, error) { return next, nil })
+	attachFour(t, a)
+	a.o.Preview, a.o.TrayPreview = false, false
+	a.o.NativeCN = true
+	now := time.Now()
+	settleAutoUI(t, a, now, func() bool { return a.tsf == first })
+	tap := func(label string) { nativeTap(t, a, findFour(t, a, label)) }
+	set := func(s *autoUITestSession, err error) { s.mu.Lock(); s.keyErr = err; s.mu.Unlock() }
+
+	for _, noOp := range []error{tsffrontend.ErrKeyExpired, tsffrontend.ErrKeyModifierHeld, tsffrontend.ErrKeyNotSent} {
+		set(first, noOp)
+		tap("←")
+		if a.tsf != first || a.host.blocked || a.preview.fault || a.touchMessage != noOp.Error() {
+			t.Fatalf("an undelivered key must keep the session: %v / %s", noOp, a.touchMessage)
+		}
+	}
+	set(first, nil)
+	tap("←")
+	tap("strip.a")
+	if fmt.Sprint(first.keys) != "[ArrowLeft ArrowLeft ArrowLeft ArrowLeft ]" || first.texts[4] != "a" || len(first.hostKeys) != 4 || a.host.blocked || a.touchMessage != "" {
+		t.Fatalf("a fresh tap after an undelivered key: %v %q %s", first.keys, first.texts, a.touchMessage)
+	}
+
+	// Delivered, then the target changed. Known outcome, so no review.
+	set(first, &tsffrontend.KeySettledError{Delivered: true})
+	next = second
+	tap("Backspace")
+	if a.host.blocked || a.tsf != nil || first.edits != 6 {
+		t.Fatal("a settled key must end the session without review")
+	}
+	settleAutoUI(t, a, now.Add(2*time.Second), func() bool { return a.tsf == second })
+	if second.edits != 0 {
+		t.Fatal("the new session replayed the settled key")
+	}
+	tap("→")
+	if fmt.Sprint(second.hostKeys) != "[ArrowRight]" || a.host.blocked {
+		t.Fatalf("a fresh key after recovery: %v", second.hostKeys)
+	}
+
+	// A lost receipt may mean the application received the key. Stop.
+	set(second, errors.New("lost key receipt"))
+	tap("Backspace")
+	if !a.host.blocked || second.edits != 2 {
+		t.Fatal("an unknown key outcome must wait for review")
+	}
+	tap("←")
+	tap("strip.a")
+	if second.edits != 2 {
+		t.Fatal("input continued after an unknown key outcome")
 	}
 }
 

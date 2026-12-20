@@ -21,6 +21,9 @@ func TestDeleteBoundaryDoesNotBlockOrReplay(t *testing.T) {
 		if o.Key == "Backspace" {
 			return tsffrontend.ErrDeleteBoundary
 		}
+		if o.Key == "ArrowRight" {
+			return tsffrontend.ErrNavigationLimit
+		}
 		return nil
 	}
 	p := &preview{}
@@ -28,7 +31,10 @@ func TestDeleteBoundaryDoesNotBlockOrReplay(t *testing.T) {
 	if err := p.emitEdit(tk.Output{Key: "Backspace"}); err != tsffrontend.ErrDeleteBoundary || p.fault || g.blocked {
 		t.Fatal(err)
 	}
-	if err := p.emitEdit(tk.Output{Text: "d"}); err != nil || calls != 2 {
+	if err := p.emitEdit(tk.Output{Key: "ArrowRight"}); err != tsffrontend.ErrNavigationLimit || p.fault || g.blocked || !g.valid(ticket) {
+		t.Fatal(err)
+	}
+	if err := p.emitEdit(tk.Output{Text: "d"}); err != nil || calls != 3 {
 		t.Fatal(err, calls)
 	}
 }

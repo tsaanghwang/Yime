@@ -323,7 +323,7 @@ func (p *preview) emitEdit(o tk.Output) error {
 	}
 	p.sequence++
 	err := p.emit(fmt.Sprintf("%s/edit-%d", p.snapshot.SessionID, p.sequence), o)
-	if err != nil && err != tsffrontend.ErrDeleteBoundary {
+	if err != nil && (o.Text != "" || !tsffrontend.ConfirmedNoOp(o.Key, err)) {
 		p.fault = true
 	}
 	return err

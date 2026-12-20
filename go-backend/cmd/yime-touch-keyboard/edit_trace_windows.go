@@ -43,6 +43,13 @@ func (a *ui) sendEdit(text, key string, extend bool) error {
 	return a.tsf.Edit(text, key, extend)
 }
 
+func (a *ui) sendKey(key string) error {
+	if c, ok := a.tsf.(*tsffrontend.Client); ok && a.edits.trace != nil {
+		return c.KeyForAction(key, a.edits.action)
+	}
+	return a.tsf.Key(key)
+}
+
 func actionStatus(client frontendSession, action uint64) error {
 	if c, ok := client.(*tsffrontend.Client); ok && action != 0 {
 		return c.StatusForAction(action)

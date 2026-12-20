@@ -19,10 +19,11 @@ import (
 // The message-pump cases additionally own an invisible STATIC window. No case
 // activates a TIP, takes foreground focus or reads/writes a host document.
 type autoUITestSession struct {
-	mu                      sync.Mutex
-	statusErr, editErr      error
-	statuses, edits, closes int
-	texts, keys             []string
+	mu                         sync.Mutex
+	statusErr, editErr, keyErr error
+	statuses, edits, closes    int
+	texts, keys                []string
+	hostKeys                   []string // Subset of keys delivered as key events.
 }
 
 func (s *autoUITestSession) Status() error {
@@ -37,6 +38,21 @@ func (s *autoUITestSession) Edit(text, key string, extend bool) error {
 	s.edits++
 	s.texts = append(s.texts, text)
 	s.keys = append(s.keys, key)
+	return s.editErr
+}
+
+// Host keys share the ordered transcript with TSF edits. A lost key receipt
+// uses the same injected failure as a lost edit receipt.
+func (s *autoUITestSession) Key(key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.edits++
+	s.texts = append(s.texts, "")
+	s.keys = append(s.keys, key)
+	s.hostKeys = append(s.hostKeys, key)
+	if s.keyErr != nil {
+		return s.keyErr
+	}
 	return s.editErr
 }
 func (s *autoUITestSession) Close() error { s.mu.Lock(); defer s.mu.Unlock(); s.closes++; return nil }

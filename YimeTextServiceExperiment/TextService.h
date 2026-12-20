@@ -23,6 +23,7 @@ class YimeTextService final : public ITfTextInputProcessorEx,
                               public ITfThreadMgrEventSink
 #ifdef YIME_TOUCH_FRONTEND
                               , public ITfThreadFocusSink
+                              , public ITfKeyTraceEventSink
 #endif
 #ifdef YIME_TOUCH_PRODUCT
                               , public IDedicatedTouchService
@@ -56,6 +57,8 @@ public:
 #ifdef YIME_TOUCH_FRONTEND
     STDMETHODIMP OnSetThreadFocus() override;
     STDMETHODIMP OnKillThreadFocus() override;
+    STDMETHODIMP OnKeyTraceDown(WPARAM wParam, LPARAM lParam) override;
+    STDMETHODIMP OnKeyTraceUp(WPARAM wParam, LPARAM lParam) override;
 #endif
 
 #ifdef YIME_TOUCH_PRODUCT
@@ -71,6 +74,7 @@ private:
 #ifdef YIME_TOUCH_FRONTEND
     TouchFrontendEndpoint* touchFrontend_ = nullptr;
     DWORD threadFocusSinkCookie_ = TF_INVALID_COOKIE;
+    DWORD keyTraceSinkCookie_ = TF_INVALID_COOKIE;
 #endif
 #ifdef YIME_TOUCH_PRODUCT
     DedicatedTouchRoute* dedicated_=nullptr;

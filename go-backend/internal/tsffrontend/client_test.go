@@ -57,6 +57,33 @@ func TestVerifiedDeleteBoundary(t *testing.T) {
 	}
 }
 
+func TestNavigationLimitOnlyForMatchingEdit(t *testing.T) {
+	for _, key := range []string{"ArrowLeft", "ArrowRight", "LineStart", "LineEnd", "LineUp", "LineDown", "PageUp", "PageDown", "Backspace", "Delete", "SelectAll", "Enter", ""} {
+		tr := &fakeTransport{}
+		c, err := Bind(tr, 42, 43)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr.mutate = func(r map[string]any) { r["outcome"] = "navigation-limit" }
+		text := ""
+		if key == "" {
+			text = "x"
+		}
+		err = c.Edit(text, key, false)
+		tr.mutate = nil
+		switch key {
+		case "Backspace", "Delete", "SelectAll", "Enter", "":
+			if err == nil || err == ErrNavigationLimit || !tr.closed {
+				t.Fatalf("%q: accepted a mismatched receipt", key)
+			}
+		default:
+			if err != ErrNavigationLimit || tr.closed || c.Edit("a", "", false) != nil || tr.calls != 3 {
+				t.Fatalf("%q: navigation limit must allow the next distinct edit: %v", key, err)
+			}
+		}
+	}
+}
+
 func (f *fakeTransport) Close() error { f.closed = true; return nil }
 func (f *fakeTransport) Exchange(b []byte) ([]byte, error) {
 	f.calls++
@@ -71,6 +98,8 @@ func (f *fakeTransport) Exchange(b []byte) ([]byte, error) {
 		outcome = "bound"
 	} else if q["operation"] == "status" {
 		outcome = "ready"
+	} else if q["operation"] == "key" {
+		outcome = "delivered"
 	}
 	r := map[string]any{"version": 2, "sequence": q["sequence"], "ok": true, "outcome": outcome, "retryAllowed": false, "activationId": "activation-1", "generation": uint64(7)}
 	if f.mutate != nil {
@@ -153,6 +182,100 @@ func TestTextAndEditingContracts(t *testing.T) {
 		t.Fatal("invalid edit sent")
 	}
 }
+func TestHostKeyOutcomes(t *testing.T) {
+	bind := func() (*fakeTransport, *Client) {
+		tr := &fakeTransport{}
+		c, err := Bind(tr, 42, 43)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tr, c
+	}
+	tr, c := bind()
+	keys := []string{"ArrowLeft", "ArrowRight", "LineUp", "LineDown", "LineStart", "LineEnd", "PageUp", "PageDown", "Backspace", "Delete"}
+	for i, key := range keys {
+		if err := c.Key(key); err != nil {
+			t.Fatal(key, err)
+		}
+		q := tr.requests[i+1]
+		if len(q) != 6 || q["operation"] != "key" || q["key"] != key || q["activationId"] != "activation-1" || q["generation"] != float64(7) {
+			t.Fatalf("wrong key request: %+v", q)
+		}
+	}
+	before := tr.calls
+	for _, key := range []string{"Enter", "Tab", "Home", "End", "SelectAll", "PairRound", "F1", ""} {
+		if HostKey(key) || c.Key(key) == nil || tr.calls != before || tr.closed {
+			t.Fatalf("%q must stay off the key route", key)
+		}
+	}
+
+	for outcome, want := range map[string]error{"key-expired": ErrKeyExpired, "key-modifier-held": ErrKeyModifierHeld, "key-not-sent": ErrKeyNotSent} {
+		tr, c := bind()
+		tr.mutate = func(r map[string]any) { r["outcome"] = outcome }
+		err := c.Key("Backspace")
+		tr.mutate = nil
+		if err != want || tr.closed || !ConfirmedNoOp("Backspace", err) || ConfirmedNoOp("Enter", err) || c.Key("Backspace") != nil || c.Edit("x", "", false) != nil {
+			t.Fatalf("%s: an undelivered key must keep the session: %v", outcome, err)
+		}
+		// The same receipt is meaningless for a TSF edit.
+		tr, c = bind()
+		tr.mutate = func(r map[string]any) { r["outcome"] = outcome }
+		if err = c.Edit("", "Backspace", false); err == nil || err == want || !tr.closed {
+			t.Fatalf("%s accepted for a TSF edit", outcome)
+		}
+	}
+
+	settled := func(name string, mutate func(map[string]any), delivered bool) {
+		tr, c := bind()
+		tr.mutate = mutate
+		err := c.Key("Delete")
+		var known *KeySettledError
+		if !errors.As(err, &known) || known.Delivered != delivered || !tr.closed {
+			t.Fatalf("%s: outcome is known and ends the session: %v", name, err)
+		}
+		n := tr.calls
+		if c.Key("Delete") == nil || tr.calls != n {
+			t.Fatalf("%s: ended session sent another key", name)
+		}
+	}
+	settled("rejected", func(r map[string]any) { r["ok"] = false; r["outcome"] = "key-rejected"; r["reason"] = "focus-changed" }, false)
+	settled("stale", func(r map[string]any) {
+		r["ok"] = false
+		r["outcome"] = "key-rejected"
+		r["reason"] = "stale-generation"
+	}, false)
+	settled("delivered then revoked", func(r map[string]any) { r["generation"] = uint64(8) }, true)
+	settled("expired then revoked", func(r map[string]any) { r["outcome"] = "key-expired"; r["generation"] = uint64(8) }, false)
+
+	for name, mutate := range map[string]func(map[string]any){
+		"unknown": func(r map[string]any) { r["ok"] = false; r["outcome"] = "unknown" },
+		"arbitrary reason": func(r map[string]any) {
+			r["ok"] = false
+			r["outcome"] = "key-rejected"
+			r["reason"] = "private-document-text"
+		},
+		"applied":            func(r map[string]any) { r["outcome"] = "applied" },
+		"delivered not ok":   func(r map[string]any) { r["ok"] = false },
+		"unknown and stale":  func(r map[string]any) { r["ok"] = false; r["outcome"] = "unknown"; r["generation"] = uint64(8) },
+		"delivered + reason": func(r map[string]any) { r["reason"] = "focus-changed" },
+	} {
+		tr, c := bind()
+		tr.mutate = mutate
+		err := c.Key("ArrowLeft")
+		var known *KeySettledError
+		if err == nil || errors.As(err, &known) || ConfirmedNoOp("ArrowLeft", err) || !tr.closed {
+			t.Fatalf("%s: uncertain key receipt must stay uncertain: %v", name, err)
+		}
+	}
+	tr, c = bind()
+	tr.writeErr = true
+	err := c.Key("ArrowLeft")
+	var known *KeySettledError
+	if err == nil || errors.As(err, &known) || !tr.closed || !strings.Contains(err.Error(), "unknown") {
+		t.Fatalf("lost key receipt: %v", err)
+	}
+}
+
 func TestReplyRejectsDuplicateAndNull(t *testing.T) {
 	for _, raw := range []string{
 		`{"version":2,"sequence":1,"ok":true,"outcome":"bound","retryAllowed":null,"activationId":"a","generation":1}`,

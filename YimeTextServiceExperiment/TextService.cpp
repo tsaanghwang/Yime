@@ -272,6 +272,8 @@ STDMETHODIMP YimeTextService::QueryInterface(REFIID iid, void** object) {
 #ifdef YIME_TOUCH_FRONTEND
     } else if (IsEqualIID(iid, __uuidof(ITfThreadFocusSink))) {
         *object = static_cast<ITfThreadFocusSink*>(this);
+    } else if (IsEqualIID(iid, __uuidof(ITfKeyTraceEventSink))) {
+        *object = static_cast<ITfKeyTraceEventSink*>(this);
 #endif
 #ifdef YIME_TOUCH_PRODUCT
     } else if(IsEqualIID(iid,__uuidof(IDedicatedTouchService))) {
@@ -369,6 +371,11 @@ STDMETHODIMP YimeTextService::ActivateEx(ITfThreadMgr* threadManager, TfClientId
     if (SUCCEEDED(result)) {
         result = source->AdviseSink(__uuidof(ITfThreadFocusSink),
             static_cast<ITfThreadFocusSink*>(this), &threadFocusSinkCookie_);
+        // A second observer of our own edit keys. It cannot stop a key, so a
+        // host without it only reports more actions as unknown.
+        if (result == S_OK && source->AdviseSink(__uuidof(ITfKeyTraceEventSink),
+                static_cast<ITfKeyTraceEventSink*>(this), &keyTraceSinkCookie_) != S_OK)
+            keyTraceSinkCookie_ = TF_INVALID_COOKIE;
         source->Release();
     }
     if (result != S_OK) { Deactivate(); return FAILED(result) ? result : E_FAIL; }
@@ -387,14 +394,15 @@ STDMETHODIMP YimeTextService::ActivateEx(ITfThreadMgr* threadManager, TfClientId
 STDMETHODIMP YimeTextService::Deactivate() {
 #ifdef YIME_TOUCH_FRONTEND
     delete touchFrontend_; touchFrontend_ = nullptr;
-    if (threadManager_ && threadFocusSinkCookie_ != TF_INVALID_COOKIE) {
+    if (threadManager_ && (threadFocusSinkCookie_ != TF_INVALID_COOKIE || keyTraceSinkCookie_ != TF_INVALID_COOKIE)) {
         ITfSource* source = nullptr;
         if (SUCCEEDED(threadManager_->QueryInterface(__uuidof(ITfSource), reinterpret_cast<void**>(&source)))) {
-            source->UnadviseSink(threadFocusSinkCookie_);
+            if (threadFocusSinkCookie_ != TF_INVALID_COOKIE) source->UnadviseSink(threadFocusSinkCookie_);
+            if (keyTraceSinkCookie_ != TF_INVALID_COOKIE) source->UnadviseSink(keyTraceSinkCookie_);
             source->Release();
         }
     }
-    threadFocusSinkCookie_ = TF_INVALID_COOKIE;
+    threadFocusSinkCookie_ = keyTraceSinkCookie_ = TF_INVALID_COOKIE;
 #endif
 #ifdef YIME_TOUCH_PRODUCT
     // Revoke lookup before releasing callbacks. A host may retain the provider;
@@ -531,6 +539,14 @@ STDMETHODIMP YimeTextService::OnKillThreadFocus() {
     if (touchFrontend_) touchFrontend_->SetThreadFocus(false);
     return S_OK;
 }
+STDMETHODIMP YimeTextService::OnKeyTraceDown(WPARAM wParam, LPARAM) {
+    if (touchFrontend_) touchFrontend_->TraceHostKey(wParam, true);
+    return S_OK;
+}
+STDMETHODIMP YimeTextService::OnKeyTraceUp(WPARAM wParam, LPARAM) {
+    if (touchFrontend_) touchFrontend_->TraceHostKey(wParam, false);
+    return S_OK;
+}
 #endif
 
 STDMETHODIMP YimeTextService::OnUninitDocumentMgr(ITfDocumentMgr* document) {
@@ -615,7 +631,12 @@ bool YimeTextService::ContextMatchesComposition(ITfContext* context) const noexc
 
 HRESULT YimeTextService::SetKeyDecision(ITfContext* context, WPARAM virtualKey, BOOL* eaten) noexcept {
 #ifdef YIME_TOUCH_PRODUCT
-    if(!eaten)return E_POINTER;*eaten=FALSE;return S_OK;
+    if(!eaten)return E_POINTER;*eaten=FALSE;
+#ifdef YIME_TOUCH_FRONTEND
+    // Only this product's own edit key may be withheld. Every other key passes.
+    if (touchFrontend_ && touchFrontend_->OnHostKey(virtualKey, true)) *eaten = TRUE;
+#endif
+    return S_OK;
 #endif
     if (!eaten) return E_POINTER;
     *eaten = FALSE;
@@ -684,7 +705,11 @@ STDMETHODIMP YimeTextService::OnTestKeyDown(ITfContext* context, WPARAM wParam, 
 
 STDMETHODIMP YimeTextService::OnKeyDown(ITfContext* context, WPARAM wParam, LPARAM, BOOL* eaten) {
 #ifdef YIME_TOUCH_PRODUCT
-    if(!eaten)return E_POINTER;*eaten=FALSE;return S_OK;
+    if(!eaten)return E_POINTER;*eaten=FALSE;
+#ifdef YIME_TOUCH_FRONTEND
+    if (touchFrontend_ && touchFrontend_->OnHostKey(wParam, true)) *eaten = TRUE;
+#endif
+    return S_OK;
 #endif
     if (!eaten) return E_POINTER;
     *eaten = FALSE;
@@ -820,12 +845,19 @@ STDMETHODIMP YimeTextService::OnTestKeyUp([[maybe_unused]] ITfContext* context,
     *eaten = context && CanAcceptKeys() &&
              (wParam == VK_SHIFT || wParam == VK_LSHIFT || wParam == VK_RSHIFT) ? TRUE : FALSE;
 #endif
+#ifdef YIME_TOUCH_FRONTEND
+    if (touchFrontend_ && touchFrontend_->OnHostKey(wParam, false)) *eaten = TRUE;
+#endif
     return S_OK;
 }
 
 STDMETHODIMP YimeTextService::OnKeyUp(ITfContext* context, WPARAM wParam, LPARAM, BOOL* eaten) {
 #ifdef YIME_TOUCH_PRODUCT
-    if(!eaten)return E_POINTER;*eaten=FALSE;return S_OK;
+    if(!eaten)return E_POINTER;*eaten=FALSE;
+#ifdef YIME_TOUCH_FRONTEND
+    if (touchFrontend_ && touchFrontend_->OnHostKey(wParam, false)) *eaten = TRUE;
+#endif
+    return S_OK;
 #endif
     if (!eaten) return E_POINTER;
     *eaten = FALSE;

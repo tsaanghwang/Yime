@@ -8,6 +8,7 @@ import (
 type frontendSession interface {
 	Status() error
 	Edit(text, key string, extend bool) error
+	Key(key string) error
 	Close() error
 }
 

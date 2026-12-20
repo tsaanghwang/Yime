@@ -38,13 +38,17 @@ func (p *tracedPipe) Exchange(b []byte) ([]byte, error) {
 		if p.fail == "status" {
 			r.Generation++
 		}
-	case "edit":
+	case "edit", "key":
 		p.edits++
 		if p.fail == "lost" {
 			return nil, errors.New("fixture dropped reply")
 		}
 		r.Outcome = "applied"
-		if p.fail == "edit" {
+		if q.Operation == "key" {
+			r.Outcome = "delivered"
+		}
+		// The target changed right after the key reached the application.
+		if p.fail == "settled" {
 			r.Generation++
 		}
 	default:
@@ -54,7 +58,7 @@ func (p *tracedPipe) Exchange(b []byte) ([]byte, error) {
 }
 
 func TestCN55TraceReleaseToReceiptAndRecovery(t *testing.T) {
-	for _, failure := range []string{"lost", "status", "edit"} {
+	for _, failure := range []string{"lost", "status", "settled"} {
 		t.Run(failure, func(t *testing.T) {
 			trace := tsffrontend.NewTrace()
 			first, next := &tracedPipe{}, &tracedPipe{}
@@ -76,7 +80,8 @@ func TestCN55TraceReleaseToReceiptAndRecovery(t *testing.T) {
 			}
 			first.fail = failure
 			nativeTap(t, a, "CN.CTL.backspace")
-			review := failure != "status"
+			// Backspace is a host key. Only a lost receipt leaves its outcome unknown.
+			review := failure == "lost"
 			if a.host.blocked != review || a.tsf != nil || !a.preview.fault {
 				t.Fatal("wrong revocation state")
 			}
@@ -100,7 +105,7 @@ func TestCN55TraceReleaseToReceiptAndRecovery(t *testing.T) {
 			x, y := (box.L+box.R)/2, (box.T+box.B)/2
 			a.down(77, x, y)
 			a.up(77, x, y)
-			if next.edits != 1 || first.edits != map[bool]int{true: 8, false: 7}[review] {
+			if next.edits != 1 || first.edits != map[string]int{"lost": 8, "status": 7, "settled": 8}[failure] {
 				t.Fatal("wrong edit counts")
 			}
 			var actions, ok, paused, confirmed int
@@ -111,22 +116,24 @@ func TestCN55TraceReleaseToReceiptAndRecovery(t *testing.T) {
 				case "release", "release-backspace", "release-candidate":
 					actions++
 					action = e.Index
-				case "exchange", "applied", "ready", "identity-changed", "transport-error":
+				case "exchange", "applied", "delivered", "ready", "identity-changed", "key-settled", "transport-error":
 					if e.Operation != "bind" && (e.Action == 0 || e.Action != action) {
 						t.Fatal("unpaired", e)
 					}
 				}
 				switch e.Stage {
-				case "applied":
+				case "delivered":
 					if e.Operation == "backspace" && e.Session == 1 {
 						ok++
 					}
+				case "applied":
 					if e.Operation == "insert" && e.Session == 2 && e.Sequence == 3 {
 						resumed = true
 					}
-				case "identity-changed", "transport-error":
-					issue = e.Session == 1 && e.Generation == 7 && ((failure == "lost" && e.Stage == "transport-error") || (failure != "lost" && e.ReplyGeneration == 8)) &&
-						((review && e.Operation == "backspace" && e.Sequence == 17) || (!review && e.Operation == "status" && e.Sequence == 16))
+				case "identity-changed", "key-settled", "transport-error":
+					want := map[string]string{"lost": "transport-error", "status": "identity-changed", "settled": "key-settled"}[failure]
+					issue = e.Stage == want && e.Session == 1 && e.Generation == 7 && (failure == "lost" || e.ReplyGeneration == 8) &&
+						((failure != "status" && e.Operation == "backspace" && e.Sequence == 17) || (failure == "status" && e.Operation == "status" && e.Sequence == 16))
 				case "paused":
 					if e.Blocked {
 						paused++
