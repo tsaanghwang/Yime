@@ -207,6 +207,12 @@ struct Lease {
     HRESULT outcome = E_PENDING;
     mutable td::Recorder diagnostic;
     ForegroundIdentity (*foreground)() noexcept = foregroundIdentity;
+    const char* checkTarget(const ForegroundIdentity& current) const noexcept {
+        if (current.window != window) return "foreground-changed";
+        if (!focus || current.focus != focus || current.root != window) return "focus-changed";
+        if (current.thread != thread || current.process != GetCurrentProcessId()) return "focus-owner-mismatch";
+        return nullptr;
+    }
     const char* rejection(td::Recorder* trace = nullptr) const noexcept {
         const auto current = foreground();
         // Only observations from the existing checks; no extra COM/focus reads.
@@ -217,9 +223,7 @@ struct Lease {
         if (GetCurrentThreadId() != thread) return "callback-thread-mismatch";
         if (!eligibility) return "profile-unavailable";
         if (const auto why = eligibility->rejection(trace)) return why;
-        if (current.window != window) return "foreground-changed";
-        if (!focus || current.focus != focus || current.root != window) return "focus-changed";
-        if (current.thread != thread || current.process != GetCurrentProcessId()) return "focus-owner-mismatch";
+        if (const auto why = checkTarget(current)) return why;
         ComPtr<ITfDocumentMgr> doc; ComPtr<ITfContext> top;
         if (!manager) return "no-focused-document";
         HRESULT queryResult = manager->GetFocus(&doc);
@@ -408,7 +412,7 @@ struct HostKey {
     uint64_t generation = 0;
     Decision decision = Decision::Pending;
     const char* why = nullptr;
-    bool down = false, downEaten = false, up = false;
+    bool down = false, downEaten = false, up = false, checking = false, uncertain = false;
 };
 
 LONG pageRows(const RECT& area, const RECT& caret) noexcept {
@@ -850,36 +854,69 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         if (!hostKeySerial) hostKeySerial = 1;
         return HostKeyMark | hostKeySerial;
     }
-    // Decide once, when the host thread first takes the registered key. The
-    // release always follows the decision made for its press.
-    void decideHostKey() noexcept {
+    bool expiredHostKey() const noexcept {
+        const LONGLONG elapsed = keys.now() - hostKey.armed;
+        return elapsed < 0 || elapsed > HostKeyValidMs * keys.frequency / 1000;
+    }
+    // A held press is provisional on the trace path. Only a cancellable
+    // key-down callback for the original context can grant final permission.
+    void decideHostKey(bool canVeto, ITfContext* receiver) noexcept {
         const ULONG_PTR tag = hostKey.tag;
         const auto keyLease = hostKey.lease;
-        const LONGLONG elapsed = keys.now() - hostKey.armed;
+        const bool held = hostKey.hold.token != 0;
+        if (hostKey.checking) {
+            hostKey.why = held ? HoldStopped : "lease-inactive";
+            hostKey.decision = HostKey::Decision::Veto;
+            return;
+        }
+        hostKey.checking = true;
         const char* why = nullptr;
         if (!keyLease || lease != keyLease || !keyLease->active || identity.generation != hostKey.generation)
             why = "lease-inactive";
-        else if (elapsed < 0 || elapsed > HostKeyValidMs * keys.frequency / 1000) why = HostKeyExpired;
+        else if (held && canVeto && receiver != keyLease->context.Get()) why = "context-changed";
+        else if (expiredHostKey()) why = HostKeyExpired;
         else if (keys.modifierHeld()) why = HostKeyModifier;
         else why = keyLease->rejection();
-        // The host calls above may reenter a revocation that retires this key.
+        // COM can pump messages, retire the key, or consume its time budget.
         if (hostKey.tag != tag) return;
-        if (!why && hostKey.hold.token && !keys.live(hostKey.hold, peer, pressObserver))
-            why = HoldStopped;
+        hostKey.checking = false;
+        if (hostKey.decision != HostKey::Decision::Pending) return;
+        if (!why && held) {
+            if (lease != keyLease || !keyLease->active || identity.generation != hostKey.generation)
+                why = "lease-inactive";
+            else if (!keys.live(hostKey.hold, peer, pressObserver)) why = HoldStopped;
+            else if (keys.modifierHeld()) why = HostKeyModifier;
+            else why = keyLease->checkTarget(keyLease->foreground());
+            if (!why && expiredHostKey()) why = HostKeyExpired;
+            if (!why && !canVeto) return; // Trace alone cannot authorize another repeat.
+        }
         hostKey.why = why;
         hostKey.decision = why ? HostKey::Decision::Veto : HostKey::Decision::Allow;
     }
     // Runs on the host thread while it takes a key message. Returns whether the
     // key must not reach the application. A trace observer can only watch.
-    bool hostKeyEvent(WPARAM vk, bool down, bool canVeto) noexcept {
+    bool hostKeyEvent(WPARAM vk, bool down, bool canVeto, ITfContext* receiver = nullptr) noexcept {
         const ULONG_PTR extra = keys.extra();
         if ((extra & HostKeyMarkMask) != HostKeyMark) return false;
         // Ours, but not the action registered here: late, retired, or taken by
         // another thread. It must not edit this document.
         if (!hostKey.tag || extra != hostKey.tag || vk != hostKey.vk) return canVeto;
-        if (hostKey.decision == HostKey::Decision::Pending) {
-            decideHostKey();
+        // A second cancellable DOWN must still belong to the same focus.
+        // If it contradicts an earlier pass, the outcome can no longer be
+        // reported as a known no-op. Never retry a possibly delivered key.
+        const bool recheck = hostKey.hold.token && down && canVeto &&
+                             hostKey.decision == HostKey::Decision::Allow;
+        if (recheck) hostKey.decision = HostKey::Decision::Pending;
+        // A release cannot promote a trace-only press to delivered. A veto
+        // remains final even if focus has returned before the next callback.
+        if (down && hostKey.decision == HostKey::Decision::Pending) {
+            decideHostKey(canVeto, receiver);
             if (hostKey.tag != extra) return canVeto;
+            if (hostKey.hold.token && hostKey.up) {
+                hostKey.decision = HostKey::Decision::Veto;
+                hostKey.uncertain = true;
+            }
+            if (recheck && hostKey.decision != HostKey::Decision::Allow) hostKey.uncertain = true;
         }
         const bool veto = hostKey.decision == HostKey::Decision::Veto;
         if (down) {
@@ -1153,7 +1190,7 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
                 // Delivered means this thread took the press and let it through.
                 // What the application does with the key is its own behaviour.
                 if (key.decision == HostKey::Decision::Allow && key.down) { reply(true, "delivered"); return; }
-                if (key.decision == HostKey::Decision::Veto && key.downEaten) {
+                if (key.decision == HostKey::Decision::Veto && key.downEaten && !key.uncertain) {
                     if (key.why == HostKeyExpired || key.why == HostKeyModifier || key.why == HoldStopped) { reply(true, key.why); return; }
                     closeAfterWrite = true; reply(false, "key-rejected", key.why); return;
                 }
@@ -1213,9 +1250,12 @@ void TouchFrontendEndpoint::SetThreadFocus(bool focused) noexcept {
     impl_->publishTrayFocus();
     impl_->invalidate();
 }
-bool TouchFrontendEndpoint::OnHostKey(WPARAM key, bool down) noexcept {
-    return impl_->hostKeyEvent(key, down, true);
+bool TouchFrontendEndpoint::OnHostKey(ITfContext* receiver, WPARAM key, bool down) noexcept {
+    // A host COM query can reenter Deactivate and delete the endpoint.
+    auto keep = impl_;
+    return keep->hostKeyEvent(key, down, true, receiver);
 }
 void TouchFrontendEndpoint::TraceHostKey(WPARAM key, bool down) noexcept {
-    impl_->hostKeyEvent(key, down, false);
+    auto keep = impl_;
+    keep->hostKeyEvent(key, down, false);
 }

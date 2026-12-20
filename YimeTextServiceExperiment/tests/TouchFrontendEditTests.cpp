@@ -1255,7 +1255,7 @@ struct KeyFixture : DispatcherFixture {
     // The application thread takes the registered key after waiting this long.
     bool take(WORD vk,bool down,LONGLONG waited=0,bool canVeto=true) {
         keyWorld.extra=keyWorld.tag;keyWorld.now+=waited;
-        const bool eaten=endpoint->hostKeyEvent(vk,down,canVeto);
+        const bool eaten=endpoint->hostKeyEvent(vk,down,canVeto,canVeto ? &context : nullptr);
         keyWorld.extra=0;return eaten;
     }
     bool untouched() const {
@@ -1291,6 +1291,93 @@ void heldKeysRequireLiveContact() {
     check(f.take(VK_DELETE,true) && f.take(VK_DELETE,false),"forward deletion stops on release");
     f.endpoint->tick();f.expect(HoldStopped,true,7);
     check(f.untouched(),"held keys do not mutate text through another route");
+}
+void heldKeysRequireTheOriginalFocusAtPickup() {
+    static bool live;
+    struct Key { const char* name; WORD vk; };
+    const Key keys[]{{"Backspace",VK_BACK},{"Delete",VK_DELETE},{"ArrowLeft",VK_LEFT},
+                     {"ArrowRight",VK_RIGHT},{"LineUp",VK_UP},{"LineDown",VK_DOWN}};
+    for (const auto& [name,vk] : keys) {
+        auto start = [&](KeyFixture& f) {
+            live=true;
+            f.endpoint->keys.live=[](const HoldContact&,HANDLE,HHOOK) noexcept {return live;};
+            changingIdentity=fakeForeground();
+            f.endpoint->lease->foreground=changedForeground;
+            f.send("key",{{"key",name},{"holdWindow",37u},{"hold",4u},{"holdStart",42u}});
+            check(f.endpoint->memoryResponse.is_null() && keyWorld.sends.size()==f.sequence-1,
+                  "one registered held key per request");
+        };
+        auto takeWith = [&](KeyFixture& f,ITfContext* receiver) {
+            keyWorld.extra=keyWorld.tag;
+            const bool veto=f.endpoint->hostKeyEvent(vk,true,true,receiver);
+            keyWorld.extra=0;
+            return veto;
+        };
+        {   KeyFixture f;
+            for (unsigned i=0;i<7;++i) {
+                keyWorld.now=1000+40*i;
+                start(f);
+                check(!f.take(vk,true,1,false) && !f.take(vk,true,9),"original focus at 10 ms");
+                check(!f.take(vk,false,0,false) && !f.take(vk,false),"UP follows accepted DOWN");
+                f.endpoint->tick();f.expect("delivered",true,2+i);
+            }
+            check(f.untouched(),"no secondary edit route during repeats");
+        }
+        enum Change { Focus, Window, Owner, Top, Receiver, Missing, Revoked, Released, Expired,
+                      Modifier, DuringFocus, DuringTime, DuringRevocation, Nested, TraceAway };
+        for (auto change : {Focus,Window,Owner,Top,Receiver,Missing,Revoked,Released,Expired,
+                            Modifier,DuringFocus,DuringTime,DuringRevocation,Nested,TraceAway}) {
+            KeyFixture f;Context other;start(f);
+            auto away=[] { changingIdentity.focus=reinterpret_cast<HWND>(3); };
+            if (change==TraceAway) away();
+            check(!f.take(vk,true,1,false),"observer cannot consume the key");
+            ITfContext* receiver=&f.context;
+            const char* why=nullptr;
+            bool nestedVeto=false;
+            switch(change) {
+            case Focus: away();why="focus-changed";break;
+            case Window: changingIdentity.window=reinterpret_cast<HWND>(4);why="foreground-changed";break;
+            case Owner: ++changingIdentity.thread;why="focus-owner-mismatch";break;
+            case Top: f.manager.document.replaced=true;why="no-top-context";break;
+            case Receiver: receiver=&other;why="context-changed";break;
+            case Missing: receiver=nullptr;why="context-changed";break;
+            case Revoked: f.endpoint->invalidate();why="lease-inactive";break;
+            case Released: live=false;break;
+            case Expired: keyWorld.now+=10;break;
+            case Modifier: keyWorld.modifier=true;break;
+            case DuringFocus: f.context.afterStatus=away;why="focus-changed";break;
+            case DuringTime: f.context.afterStatus=[] {keyWorld.now+=10;};break;
+            case DuringRevocation: f.context.afterStatus=[&] {f.endpoint->invalidate();};why="lease-inactive";break;
+            case Nested: f.context.afterStatus=[&] {nestedVeto=f.take(vk,true);};break;
+            case TraceAway: changingIdentity=fakeForeground();why="focus-changed";break;
+            }
+            check(takeWith(f,receiver),"trace permission cannot survive a change");
+            f.context.afterStatus={};
+            if (change==Nested) check(nestedVeto,"reentrant DOWN vetoed");
+            changingIdentity=fakeForeground();live=true;keyWorld.modifier=false;
+            check(f.take(vk,true) && f.take(vk,false),"veto remains after focus returns");
+            f.endpoint->tick();
+            if (why) f.expect("key-rejected",false,2,why);
+            else if (change==Expired || change==DuringTime) f.expect(HostKeyExpired,true,2);
+            else if (change==Modifier) f.expect(HostKeyModifier,true,2);
+            else f.expect(HoldStopped,true,2);
+            check(f.untouched() && keyWorld.sends.size()==1,"veto never retries or mutates text");
+        }
+        for (bool canVetoUp : {false,true}) {
+            KeyFixture f;start(f);
+            check(!f.take(vk,true,1,false) && !f.take(vk,false,1,canVetoUp),"no cancellable DOWN");
+            f.endpoint->tick();f.expect("unknown",false,2);
+            check(f.endpoint->closeAfterWrite && f.untouched(),"trace alone cannot continue a hold");
+        }
+        {   KeyFixture f;Context other;start(f);
+            check(!f.take(vk,true,1) && takeWith(f,&other) && f.take(vk,false),"second DOWN rechecks focus");
+            f.endpoint->tick();f.expect("unknown",false,2);
+        }
+        {   KeyFixture f;start(f);
+            check(!f.take(vk,true,1,false) && !f.take(vk,false) && f.take(vk,true),"no grant after release");
+            f.endpoint->tick();f.expect("unknown",false,2);
+        }
+    }
 }
 void hostKeysAreDeliveredOnlyAsKeys() {
     struct Name { const char* name; WORD vk; };
@@ -1445,6 +1532,7 @@ int main() {
         diagnosticEnvironmentRequiresExactOptIn();diagnosticBudgetIsSharedAndFailureSafe();
         actualDispatcherV2Contract();dispatcherStaleIdentityAndNoRevival();dispatcherUnknownAndEligibility();
         heldKeysRequireLiveContact();
+        heldKeysRequireTheOriginalFocusAtPickup();
         hostKeysAreDeliveredOnlyAsKeys();hostKeysAreWithheldWhenNoLongerValid();hostKeyOutcomeIsUnknownUnlessObserved();
         check(moduleRefs==0,"module lifetime leak");
         std::cout<<"PASS frontend edits: memory TSF, actual profile/thread eligibility queries, actual v2 dispatcher/status/epochs, "

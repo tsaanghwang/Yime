@@ -634,7 +634,7 @@ HRESULT YimeTextService::SetKeyDecision(ITfContext* context, WPARAM virtualKey, 
     if(!eaten)return E_POINTER;*eaten=FALSE;
 #ifdef YIME_TOUCH_FRONTEND
     // Only this product's own edit key may be withheld. Every other key passes.
-    if (touchFrontend_ && touchFrontend_->OnHostKey(virtualKey, true)) *eaten = TRUE;
+    if (touchFrontend_ && touchFrontend_->OnHostKey(context, virtualKey, true)) *eaten = TRUE;
 #endif
     return S_OK;
 #endif
@@ -707,7 +707,7 @@ STDMETHODIMP YimeTextService::OnKeyDown(ITfContext* context, WPARAM wParam, LPAR
 #ifdef YIME_TOUCH_PRODUCT
     if(!eaten)return E_POINTER;*eaten=FALSE;
 #ifdef YIME_TOUCH_FRONTEND
-    if (touchFrontend_ && touchFrontend_->OnHostKey(wParam, true)) *eaten = TRUE;
+    if (touchFrontend_ && touchFrontend_->OnHostKey(context, wParam, true)) *eaten = TRUE;
 #endif
     return S_OK;
 #endif
@@ -846,7 +846,7 @@ STDMETHODIMP YimeTextService::OnTestKeyUp([[maybe_unused]] ITfContext* context,
              (wParam == VK_SHIFT || wParam == VK_LSHIFT || wParam == VK_RSHIFT) ? TRUE : FALSE;
 #endif
 #ifdef YIME_TOUCH_FRONTEND
-    if (touchFrontend_ && touchFrontend_->OnHostKey(wParam, false)) *eaten = TRUE;
+    if (touchFrontend_ && touchFrontend_->OnHostKey(context, wParam, false)) *eaten = TRUE;
 #endif
     return S_OK;
 }
@@ -855,7 +855,7 @@ STDMETHODIMP YimeTextService::OnKeyUp(ITfContext* context, WPARAM wParam, LPARAM
 #ifdef YIME_TOUCH_PRODUCT
     if(!eaten)return E_POINTER;*eaten=FALSE;
 #ifdef YIME_TOUCH_FRONTEND
-    if (touchFrontend_ && touchFrontend_->OnHostKey(wParam, false)) *eaten = TRUE;
+    if (touchFrontend_ && touchFrontend_->OnHostKey(context, wParam, false)) *eaten = TRUE;
 #endif
     return S_OK;
 #endif

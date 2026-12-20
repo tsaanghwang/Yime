@@ -14,7 +14,7 @@ public:
     void SetThreadFocus(bool focused) noexcept;
     // Called while the host thread takes a key. True means this is one of our
     // own registered edit keys and it must not reach the application.
-    bool OnHostKey(WPARAM key, bool down) noexcept;
+    bool OnHostKey(ITfContext* receiver, WPARAM key, bool down) noexcept;
     // The same observation from the key trace, which cannot stop a key.
     void TraceHostKey(WPARAM key, bool down) noexcept;
 #ifdef YIME_TOUCH_FRONTEND_MEMORY_TEST
