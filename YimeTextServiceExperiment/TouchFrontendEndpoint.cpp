@@ -454,7 +454,12 @@ struct HostKeyPlatform {
     LONGLONG (*now)() noexcept = hostKeyNow;
     LONGLONG frequency = hostKeyFrequency();
 };
+}
+#include "CopyReceipt.h"
+namespace {
 struct HostKey {
+    CopyTrace trace;
+    std::shared_ptr<CopyWatch> watch;
     HoldContact hold;
     enum class Decision { Pending, Allow, Veto };
     ULONG_PTR tag = 0;
@@ -966,6 +971,13 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         // Ours, but not the action registered here: late, retired, or taken by
         // another thread. It must not edit this document.
         if (!hostKey.tag || extra != hostKey.tag || vk != hostKey.vk) return canVeto;
+        if (hostKey.watch) {
+            auto& t=hostKey.trace;
+            if (canVeto) t.tested=true;
+            else if (down) {
+                if (++t.downs==1) t.before=GetClipboardSequenceNumber();
+            } else ++t.ups;
+        }
         // A second cancellable DOWN must still belong to the same focus.
         // If it contradicts an earlier pass, the outcome can no longer be
         // reported as a known no-op. Never retry a possibly delivered key.
@@ -977,6 +989,8 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         if (down && hostKey.decision == HostKey::Decision::Pending) {
             decideHostKey(canVeto, receiver);
             if (hostKey.tag != extra) return canVeto;
+            if (hostKey.watch && !canVeto && !hostKey.up && !hostKey.checking &&
+                hostKey.decision==HostKey::Decision::Pending) hostKey.trace.checked=true;
             if ((hostKey.hold.token || hostKey.modifier) && hostKey.up) {
                 hostKey.decision = HostKey::Decision::Veto;
                 hostKey.uncertain = true;
@@ -1012,7 +1026,8 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             self = static_cast<Impl*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);
             SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
         }
-        if (message == WM_TIMER && self && w == 1) {
+        if (self && ((message == WM_TIMER && w == 1) ||
+            (message == CopyWake && self->phase==Phase::HostKey && self->hostKey.trace.since))) {
             // RequestEditSession may synchronously reenter profile deactivation.
             // Pin the dispatcher until that entire host callback has returned.
             auto keep = self->weak_from_this().lock();
@@ -1166,6 +1181,19 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
                 reply(true, HostKeyModifier); return;
             }
             hostKey = HostKey{};
+#ifndef YIME_TOUCH_FRONTEND_MEMORY_TEST
+            if (chord.modifier==VK_CONTROL && vk=='C' && !contact.token) {
+                auto watch=std::make_shared<CopyWatch>();
+                const bool ready=watch->start(*requestLease,window);
+                const auto reason=requestLease->rejection();
+                if (lease!=requestLease || phase!=Phase::Reading) return;
+                if (reason || !requestLease->active || identity.rejection(q)) {
+                    closeAfterWrite=true; reply(false,"key-rejected","lease-inactive"); return;
+                }
+                if (keys.modifierHeld() || keys.targetDown(vk)) { reply(true,HostKeyModifier); return; }
+                if (ready) hostKey.watch=std::move(watch);
+            }
+#endif
             hostKey.hold = contact;
             hostKey.tag = nextHostKeyTag(); hostKey.vk = vk; hostKey.modifier = chord.modifier;
             hostKey.lease = requestLease; hostKey.generation = identity.generation;
@@ -1177,7 +1205,8 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             const ULONG_PTR tag = hostKey.tag;
             if (chord.modifier) {
                 const UINT inserted = sendShortcut(chord, tag, keys.insert);
-                if (inserted == 4) return;
+                if (hostKey.tag!=tag) return;
+                if (inserted == 4) { hostKey.trace.inserted=true; return; }
                 hostKey = HostKey{};
                 if (inserted == 0) { reply(true, "key-not-sent"); return; }
                 closeAfterWrite = true; reply(false, "unknown"); return;
@@ -1224,7 +1253,50 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             requestLease->outcome = FAILED(request) ? request : FAILED(result) ? result : E_UNEXPECTED;
         }
     }
+    enum class Receipt { Unknown, Waiting, Delivered };
+    Receipt observeCopy() {
+        const auto watch=hostKey.watch;
+        const auto target=hostKey.lease;
+        const auto tag=hostKey.tag;
+        if (!watch || !target || hostKey.modifier!=VK_CONTROL || hostKey.vk!='C' || hostKey.hold.token)
+            return Receipt::Unknown;
+        auto& state=*watch->state;
+        auto& trace=hostKey.trace;
+        auto valid=[&]() {
+            DWORD owner=0;
+            const auto number=GetClipboardSequenceNumber();
+            GetWindowThreadProcessId(GetClipboardOwner(),&owner);
+            return phase==Phase::HostKey && tag==hostKey.tag && hostKey.down && hostKey.up &&
+                hostKey.decision==HostKey::Decision::Pending && !hostKey.why && !hostKey.uncertain &&
+                !hostKey.checking && !hostKey.downEaten && trace.eligible(number,owner==GetCurrentProcessId()) &&
+                number==GetClipboardSequenceNumber() && lease==target && target->active &&
+                identity.generation==hostKey.generation && !target->checkTarget(target->foreground()) &&
+                state.sameFocus() && state.status!=CopyState::Revoked;
+        };
+        if (!trace.since) {
+            trace.after=GetClipboardSequenceNumber();
+            if (!trace.after || !valid()) return Receipt::Unknown;
+            trace.since=keys.now();
+            HRESULT result=E_FAIL;
+            const auto hr=target->context->RequestEditSession(client,watch->probe.Get(),TF_ES_ASYNC|TF_ES_READ,&result);
+            if (FAILED(hr) || (result!=TF_S_ASYNC && result!=S_OK)) return Receipt::Unknown;
+            if (state.read==CopyState::Pending && !SetEvent(state.pending)) return Receipt::Unknown;
+        }
+        // Never wait on the host thread. An edit callback wakes us, and the
+        // ordinary endpoint timer also rejects a missing or late completion.
+        auto prior=state.status.load();
+        if (!valid() || !trace.timely(keys.now(),keys.frequency)) return Receipt::Unknown;
+        if (state.read==CopyState::Pending) return Receipt::Waiting;
+        if (state.read!=CopyState::Nonempty || prior==CopyState::Revoked ||
+            !trace.timely(keys.now(),keys.frequency) ||
+            !state.status.compare_exchange_strong(prior,CopyState::Accepted)) return Receipt::Unknown;
+        return Receipt::Delivered;
+    }
+    bool ticking=false;
     void tick() noexcept {
+        if (ticking) return;
+        ticking=true;
+        struct Reset { bool& flag; ~Reset(){flag=false;} } reset{ticking};
         try {
             if (pipe == INVALID_HANDLE_VALUE
 #ifdef YIME_TOUCH_FRONTEND_MEMORY_TEST
@@ -1261,11 +1333,15 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             }
             if (phase == Phase::HostKey) {
                 if (!hostKey.up && GetTickCount64() <= hostKey.deadline) return;
+                const auto tag=hostKey.tag;
+                const auto receipt=hostKey.decision==HostKey::Decision::Pending && hostKey.watch ?
+                    observeCopy() : Receipt::Unknown;
+                if (phase!=Phase::HostKey || hostKey.tag!=tag || receipt==Receipt::Waiting) return;
                 const HostKey key = hostKey;
                 hostKey = HostKey{};
                 // Delivered means this thread took the press and let it through.
                 // What the application does with the key is its own behaviour.
-                if (key.decision == HostKey::Decision::Allow && key.down) { reply(true, "delivered"); return; }
+                if (receipt==Receipt::Delivered || (key.decision == HostKey::Decision::Allow && key.down)) { reply(true, "delivered"); return; }
                 if (key.decision == HostKey::Decision::Veto && key.downEaten && !key.uncertain) {
                     if (key.why == HostKeyExpired || key.why == HostKeyModifier || key.why == HoldStopped) { reply(true, key.why); return; }
                     closeAfterWrite = true; reply(false, "key-rejected", key.why); return;

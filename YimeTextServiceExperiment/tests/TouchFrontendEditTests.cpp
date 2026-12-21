@@ -1393,6 +1393,28 @@ void heldKeysRequireTheOriginalFocusAtPickup() {
     }
 }
 void shortcutsAreScopedAndBalanced() {
+    {
+        CopyTrace t{};
+        t.before=5; t.downs=t.ups=1; t.inserted=t.checked=true;
+        check(t.eligible(6,true) && !t.eligible(5,true) && !t.eligible(6,false) &&
+              !t.eligible(0,true),"clipboard sequence and ownership");
+        t.after=6;
+        check(!t.eligible(7,true),"clipboard replaced during wait");
+        t.tested=true;
+        check(!t.eligible(6,true),"no observation after cancellable callback");
+        t.tested=false; ++t.downs;
+        check(!t.eligible(6,true),"duplicate trace");
+        t.since=100;
+        check(t.timely(150,10000) && !t.timely(151,10000) && !t.timely(99,10000),"copy deadline");
+        CopyState focus;
+        focus.observe(false,true);
+        check(focus.status==CopyState::Suspect,"unconfirmed event requires recheck");
+        focus.observe(true,true);
+        check(focus.status==CopyState::Revoked,"foreground round trip");
+        CopyState lost;
+        lost.observe(false,false); lost.observe(true,true);
+        check(lost.status==CopyState::Revoked,"focus loss remains revoked");
+    }
     struct Example { const char* name; WORD mod, vk; };
     const Example examples[]{
         {"CtrlA",VK_CONTROL,'A'},{"CtrlC",VK_CONTROL,'C'},{"CtrlX",VK_CONTROL,'X'},
