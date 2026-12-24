@@ -11,9 +11,9 @@ import (
 // classification. Transport errors and native edit replies remain conservative.
 type hostEditNotSent struct{ error }
 
-// The TIP reported what happened to one host key and the session then ended.
-// The outcome is known, so the next target is discovered without review.
-type hostKeySettled struct{ error }
+// The TIP reported a known action outcome and the session then ended.
+// The next verified target can receive a new action without reviewing a no-op.
+type hostActionSettled struct{ error }
 
 // A delivery epoch is established by an explicit bind or a verified TIP
 // discovery, never inferred from an UP or an edit response.
@@ -93,7 +93,7 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 			g.invalidate("目标在提交前变化；未发送，旧动作已取消")
 			return err
 		}
-		var settled hostKeySettled
+		var settled hostActionSettled
 		if errors.As(err, &settled) {
 			g.invalidate(err.Error())
 			return err

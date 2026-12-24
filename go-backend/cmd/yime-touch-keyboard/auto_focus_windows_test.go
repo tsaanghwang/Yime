@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsaanghwang/Yime/go-backend/internal/keyboardlab"
 	tk "github.com/tsaanghwang/Yime/go-backend/internal/touchkeyboard"
+	"github.com/tsaanghwang/Yime/go-backend/internal/tsffrontend"
 )
 
 // These fixtures use fake targets/transports and the small in-memory engine.
@@ -678,5 +679,33 @@ func TestRegisteredNativeCNExternalFocusContract(t *testing.T) {
 	a.up(43, x, y)
 	if _, edits, _ := second.counts(); edits != 1 || second.texts[0] != expected {
 		t.Fatal("a fresh B contact did not deliver exactly once")
+	}
+}
+
+func TestAutoFocusKnownEditRejectedAllowsFreshActionWithoutReplay(t *testing.T) {
+	first := &autoUITestSession{editErr: &tsffrontend.ActionSettledError{EditRejected: true, Reason: "focus-changed"}}
+	second := &autoUITestSession{}
+	next := frontendSession(first)
+	a, _ := autoUIFixture(t, func(hostTarget) (frontendSession, error) { return next, nil })
+	now := time.Now()
+	settleAutoUI(t, a, now, func() bool { return a.tsf == first })
+	previewAction(t, a.preview, "input", "a", "")
+	r := a.candidateRect(0)
+	next = second
+	a.down(1, (r.L+r.R)/2, (r.T+r.B)/2)
+	a.up(1, (r.L+r.R)/2, (r.T+r.B)/2)
+	if _, edits, _ := first.counts(); edits != 1 || a.host.blocked || a.tsf != nil {
+		t.Fatal("explicit pre-dispatch rejection must retire session without review")
+	}
+	settleAutoUI(t, a, now.Add(2*time.Second), func() bool { return a.tsf == second })
+	if _, edits, _ := second.counts(); edits != 0 {
+		t.Fatal("old candidate replayed")
+	}
+	previewAction(t, a.preview, "input", "a", "")
+	r = a.candidateRect(0)
+	a.down(2, (r.L+r.R)/2, (r.T+r.B)/2)
+	a.up(2, (r.L+r.R)/2, (r.T+r.B)/2)
+	if _, edits, _ := second.counts(); edits != 1 || a.host.blocked {
+		t.Fatal("fresh candidate should be delivered once")
 	}
 }

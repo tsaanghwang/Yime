@@ -519,3 +519,41 @@ func TestStatusAndEditSerializeOneSequence(t *testing.T) {
 		}
 	}
 }
+
+// The same recovery rule applies to confirmed text and explicit TSF controls.
+func TestEditPreDispatchRejectionIsSettledButUnknownIsNot(t *testing.T) {
+	for _, action := range []struct{ text, key string }{{"你", ""}, {"", "Tab"}, {"", "PairRound"}} {
+		for _, tc := range []struct {
+			name, outcome, reason string
+			ok, settled           bool
+		}{
+			{"before dispatch", "failed", "focus-changed", false, true},
+			{"stale generation", "failed", "stale-generation", false, true},
+			{"callback failure", "failed", "", false, false},
+			{"unknown", "unknown", "focus-changed", false, false},
+			{"invalid reason", "failed", "arbitrary", false, false},
+			{"contradictory", "failed", "focus-changed", true, false},
+		} {
+			t.Run(action.text+action.key+"/"+tc.name, func(t *testing.T) {
+				tr := &fakeTransport{}
+				c, err := Bind(tr, 42, 43)
+				if err != nil {
+					t.Fatal(err)
+				}
+				tr.mutate = func(r map[string]any) { r["outcome"] = tc.outcome; r["reason"] = tc.reason; r["ok"] = tc.ok }
+				err = c.Edit(action.text, action.key, false)
+				var known *ActionSettledError
+				if err == nil || errors.As(err, &known) != tc.settled || !tr.closed {
+					t.Fatalf("wrong action result: %v", err)
+				}
+				if known != nil && (!known.EditRejected || known.Delivered) {
+					t.Fatal("rejected edit reported delivered")
+				}
+				n := tr.calls
+				if c.Edit(action.text, action.key, false) == nil || tr.calls != n {
+					t.Fatal("old session replayed")
+				}
+			})
+		}
+	}
+}

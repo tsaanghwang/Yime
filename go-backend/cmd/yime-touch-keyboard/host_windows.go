@@ -45,13 +45,14 @@ func (a *ui) sendInstalledEdit(t hostTarget, o tk.Output) error {
 	}
 	if text == "" && !extend && tsffrontend.HostKey(key) {
 		err = a.sendKey(key)
-		var settled *tsffrontend.KeySettledError
-		if errors.As(err, &settled) {
-			return hostKeySettled{err}
-		}
-		return err
+	} else {
+		err = a.sendEdit(text, key, extend)
 	}
-	return a.sendEdit(text, key, extend)
+	var settled *tsffrontend.ActionSettledError
+	if errors.As(err, &settled) {
+		return hostActionSettled{err}
+	}
+	return err
 }
 
 func (a *ui) initHost() {

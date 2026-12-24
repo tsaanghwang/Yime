@@ -32,14 +32,23 @@ var (
 	ErrHoldStopped     = errors.New("本次长按已停止")
 )
 
-// KeySettledError ends a session whose host-key outcome is known. Delivered
-// reports whether the application received the key. It never requires review.
-type KeySettledError struct {
-	Delivered bool
-	Reason    string
+// ActionSettledError ends a session whose action outcome is known. Delivered
+// reports host-key delivery, not application mutation. EditRejected means the
+// TIP explicitly rejected the edit before dispatching a write. Neither requires
+// review; subsequent input requires a fresh binding and action.
+type ActionSettledError struct {
+	Delivered    bool
+	EditRejected bool
+	Reason       string
 }
 
-func (e *KeySettledError) Error() string {
+// Keep existing host-key callers on the same common outcome type.
+type KeySettledError = ActionSettledError
+
+func (e *ActionSettledError) Error() string {
+	if e.EditRejected {
+		return "编辑请求在写入前被拒绝；等待当前正文：" + e.Reason
+	}
 	if e.Delivered {
 		return "按键已交给应用；输入目标随后变化，等待当前正文"
 	}
@@ -220,6 +229,13 @@ func (c *Client) call(operation string, fields map[string]any, outcome string, a
 			c.record(event, r.Outcome)
 			return noOp
 		}
+	}
+	// The native endpoint emits failed + a fixed session rejection reason only
+	// before dispatching an edit. A failed reply without such a reason (including
+	// callback failures) remains uncertain. Never infer success or replay here.
+	if operation == "edit" && !r.OK && r.Outcome == "failed" && knownStatusReason(r.Reason) {
+		stage = "edit-rejected"
+		return fail(&ActionSettledError{EditRejected: true, Reason: r.Reason})
 	}
 	// A new activation or context generation is never adopted from a response.
 	// Only a fresh bind may establish an identity for future user actions.
