@@ -155,7 +155,7 @@ public:
     STDMETHODIMP InsertEmbeddedAtSelection(TfEditCookie,DWORD,IDataObject*,ITfRange**) override {return E_NOTIMPL;}
     DWORD status = 0; HRESULT statusResult = S_OK;
     HRESULT selectionResult=S_OK,setSelectionResult=S_OK,requestResult=S_OK,sessionResult=TF_S_ASYNC;
-    ULONG selectionCount=1;bool nullSelection=false,synchronousEdit=false,writesSessionResult=true;
+    ULONG selectionCount=1;bool nullSelection=false,synchronousEdit=false,writesSessionResult=true,retainUnexpectedCallback=false;
     unsigned selectionCalls=0,setSelectionCalls=0,requestCalls=0,statusCalls=0;
     std::function<void()> afterSelection, afterStatus, beforeRequestReturn;
     STDMETHODIMP RequestEditSession(TfClientId,ITfEditSession* edit,DWORD flags,HRESULT* result) override {
@@ -165,6 +165,7 @@ public:
             if(synchronousEdit)*result=edit->DoEditSession(73);
             else if(sessionResult==TF_S_ASYNC)pending=edit;
         }
+        if(retainUnexpectedCallback&&!synchronousEdit)pending=edit;
         if(beforeRequestReturn)beforeRequestReturn();
         return requestResult;
     }
@@ -715,10 +716,17 @@ void dispatcherRequestCompletionPaths() {
         check(f.context.requestCalls==1 && !f.context.pending && !f.endpoint->lease->attempted &&
             f.endpoint->lease->completed && f.endpoint->lease->outcome==expected,
             "request/session failure cannot masquerade as callback completion");
-        f.endpoint->tick();f.expect("failed",false,2);
-        check(f.endpoint->closeAfterWrite && f.m.writeCalls==0 && f.context.selectionCalls==0 &&
+        f.endpoint->tick();f.expect("edit-not-sent",false,2);
+        check(f.endpoint->closeAfterWrite && !f.endpoint->lease->active && f.m.writeCalls==0 && f.context.selectionCalls==0 &&
             f.m.text==L"keep","no callback means no document access or retry");
     }
+    DispatcherFixture late;late.m.text=L"keep";late.bind();
+    late.context.requestResult=E_ACCESSDENIED;late.context.retainUnexpectedCallback=true;late.backspace();
+    check(late.context.pending && !late.endpoint->lease->attempted,"unexpected callback retained by fixture");
+    late.endpoint->tick();late.expect("edit-not-sent",false,2);
+    check(!late.endpoint->lease->active && late.context.drain()==E_ABORT && late.m.writeCalls==0 && late.m.text==L"keep",
+          "no-write receipt revokes before late callback, preventing a stale mutation");
+
     DispatcherFixture immediate;immediate.m.text=L"AB";immediate.m.first=immediate.m.last=2;immediate.bind();
     immediate.context.synchronousEdit=true;immediate.backspace();
     check(!immediate.context.pending && immediate.endpoint->lease->completed && immediate.m.text==L"A",
@@ -734,7 +742,7 @@ void dispatcherRequestCompletionPaths() {
     waiting.endpoint->invalidate();
     check(waiting.context.drain()==E_ABORT && !waiting.endpoint->lease->attempted,
         "focus revocation while queued prevents the delayed callback from editing");
-    waiting.endpoint->tick();waiting.expect("failed",false,2);
+    waiting.endpoint->tick();waiting.expect("edit-not-sent",false,2);
     check(waiting.m.text==L"keep" && waiting.m.writeCalls==0 && waiting.endpoint->closeAfterWrite,
         "revoked pending edit stops without replay");
 }
@@ -1084,7 +1092,7 @@ void pendingDiagnosticPollsStayQuietUntilRejection() {
         "read-only polling revokes the existing edit without requesting or writing again");
     check(f.context.drain()==E_ABORT && !f.endpoint->lease->attempted && f.m.text==L"keep" && f.m.writeCalls==0,
         "delayed callback still refuses the lease revoked by read-only status");
-    f.endpoint->tick();f.expect("failed",false,2);
+    f.endpoint->tick();f.expect("edit-not-sent",false,2);
     check(f.context.requestCalls==1 && f.m.writeCalls==0 && f.endpoint->closeAfterWrite,
         "read-only rejection and diagnostics never replay the pending edit");
 }

@@ -9,11 +9,12 @@ import (
 )
 
 type fakeTransport struct {
-	calls    int
-	closed   bool
-	mutate   func(map[string]any)
-	writeErr bool
-	requests []map[string]any
+	calls          int
+	closed         bool
+	mutate         func(map[string]any)
+	writeErr       bool
+	beforeWriteErr bool
+	requests       []map[string]any
 }
 
 func TestBindReasonSurvivesWithoutReplayOrArbitraryText(t *testing.T) {
@@ -87,6 +88,9 @@ func TestNavigationLimitOnlyForMatchingEdit(t *testing.T) {
 func (f *fakeTransport) Close() error { f.closed = true; return nil }
 func (f *fakeTransport) Exchange(b []byte) ([]byte, error) {
 	f.calls++
+	if f.beforeWriteErr {
+		return nil, &requestNotWrittenError{reason: "not entered WriteFile"}
+	}
 	if f.writeErr {
 		return nil, errors.New("lost reply")
 	}
@@ -555,5 +559,71 @@ func TestEditPreDispatchRejectionIsSettledButUnknownIsNot(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// One contract for every host command and representative text/edit actions.
+// No transport error after WriteFile, partial dispatch or unknown reply is
+// promoted to a known rejection. Only local pre-dispatch proof is accepted.
+func TestWholeBoardPreDispatchProof(t *testing.T) {
+	keys := []string{"ArrowLeft", "ArrowRight", "LineUp", "LineDown", "LineStart", "LineEnd", "PageUp", "PageDown", "Backspace", "Delete", "CtrlA", "CtrlC", "CtrlX", "CtrlV", "CtrlZ", "CtrlY", "CtrlS", "ShiftLeft", "ShiftRight", "ShiftUp", "ShiftDown"}
+	type action struct {
+		name string
+		run  func(*Client) error
+		edit bool
+	}
+	var actions []action
+	for _, key := range keys {
+		k := key
+		actions = append(actions, action{k, func(c *Client) error { return c.Key(k) }, false})
+	}
+	actions = append(actions, action{"text", func(c *Client) error { return c.Edit("字", "", false) }, true}, action{"Tab", func(c *Client) error { return c.Edit("", "Tab", false) }, true}, action{"pair", func(c *Client) error { return c.Edit("", "PairRound", false) }, true})
+	for _, a := range actions {
+		t.Run(a.name, func(t *testing.T) {
+			for _, kind := range []string{"closed", "before-write", "after-write", "wire-not-sent", "foreign-activation", "unknown"} {
+				tr := &fakeTransport{}
+				c, err := Bind(tr, 42, 43)
+				if err != nil {
+					t.Fatal(err)
+				}
+				before := len(tr.requests)
+				switch kind {
+				case "closed":
+					_ = c.Close()
+					before = len(tr.requests)
+				case "before-write":
+					tr.beforeWriteErr = true
+				case "after-write":
+					tr.writeErr = true
+				case "wire-not-sent", "foreign-activation":
+					tr.mutate = func(r map[string]any) {
+						r["ok"] = false
+						r["outcome"] = "edit-not-sent"
+						r["generation"] = uint64(8)
+						if kind == "foreign-activation" {
+							r["activationId"] = "foreign"
+						}
+					}
+				case "unknown":
+					tr.mutate = func(r map[string]any) { r["ok"] = false; r["outcome"] = "unknown" }
+				}
+				err = a.run(c)
+				var known *ActionSettledError
+				expected := kind == "closed" || kind == "before-write" || (kind == "wire-not-sent" && a.edit)
+				if err == nil || errors.As(err, &known) != expected || !tr.closed {
+					t.Fatalf("%s: %v expectedKnown=%t", kind, err, expected)
+				}
+				if known != nil && known.Delivered {
+					t.Fatal("non-dispatch reported delivered")
+				}
+				if (kind == "closed" || kind == "before-write") && len(tr.requests) != before {
+					t.Fatal("proven pre-write sent request")
+				}
+				n := tr.calls
+				if a.run(c) == nil || tr.calls != n {
+					t.Fatal("terminal session replayed")
+				}
+			}
+		})
 	}
 }

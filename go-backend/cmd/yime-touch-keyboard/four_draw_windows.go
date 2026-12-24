@@ -81,7 +81,7 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 		}
 		if a.host != nil && a.host.blocked {
 
-			msg = "待核对 · 检查连接中"
+			msg = a.host.lastAction + " 待核对 · 检查连接中"
 			btn := rect{header.R - header.B - int32(3.4*f.unitX), 0, header.R - header.B, header.B}
 			a.review.button = btn
 			tag.R = btn.L
@@ -92,7 +92,7 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 				label = "确认旧文档"
 				color = 0xa64510
 			} else if a.reviewReady() {
-				msg = "提交未确认 · 请核对正文"
+				msg = a.host.lastAction + " 未确认 · 请核对正文"
 				color = 0xa64510
 			} else if a.review.ok {
 				msg = "待核对 · 请回原文档"
@@ -301,10 +301,10 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 		btn.L = bar.R - (bar.R-bar.L)/2
 		bar.R = btn.L
 		a.review.button = btn
-		msg, action, color := "提交未确认 · 请回原文档", "确认并继续", uint32(0x465255)
+		msg, action, color := a.host.lastAction+" 待核对 · 请回原文档", "确认并继续", uint32(0x465255)
 		if a.reviewReady() {
 			color = 0xa64510
-			msg = "提交未确认 · 请核对正文"
+			msg = a.host.lastAction + " 未确认 · 请核对正文"
 			if a.closedOrigin() {
 				msg = "原窗口已关闭"
 				action = "确认旧文档"

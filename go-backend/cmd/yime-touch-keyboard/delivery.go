@@ -5,6 +5,8 @@ import (
 	"fmt"
 	tk "github.com/tsaanghwang/Yime/go-backend/internal/touchkeyboard"
 	"github.com/tsaanghwang/Yime/go-backend/internal/tsffrontend"
+	"sort"
+	"strings"
 )
 
 // Only local checks completed before entering the edit transport may use this
@@ -26,14 +28,16 @@ type deliveryTicket struct {
 	epoch  uint64
 }
 type deliveryGate struct {
-	target       hostTarget
-	epoch        uint64
-	blocked      bool
-	reviewTarget hostTarget // Origin of the unknown mutation; independent of later focus.
-	seen         map[string]bool
-	current      func() hostTarget
-	send         func(hostTarget, tk.Output) error
-	last         string
+	target                  hostTarget
+	epoch                   uint64
+	blocked                 bool
+	reviewTarget            hostTarget        // Origin of the unknown mutation; independent of later focus.
+	lastAction, lastOutcome string            // fixed UI labels, never input text
+	unknownCounts           map[string]uint64 // in-memory, bounded by fixed action inventory
+	seen                    map[string]bool
+	current                 func() hostTarget
+	send                    func(hostTarget, tk.Output) error
+	last                    string
 }
 
 // Diagnostics pin their target provider for the entire run, including recovery
@@ -86,31 +90,125 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 	// Consume before calling the OS. A failed/partial/unknown send is never replayed.
 	g.seen[id] = true
 	if err := g.send(t.target, o); err != nil {
-		if o.Text == "" && tsffrontend.ConfirmedNoOp(o.Key, err) && g.valid(t) {
+		if o.Text == "" && tsffrontend.ConfirmedNoOp(o.Key, err) {
+			g.noteOutcome(o, "明确未执行")
+			if !g.valid(t) {
+				// A verified no-op cannot become an unknown mutation just
+				// because the foreground was changed while its reply arrived.
+				g.invalidate("明确未执行；输入目标已变化，自动重新连接")
+				return hostActionSettled{err}
+			}
 			g.last = err.Error()
 			return err
 		}
 		var notSent hostEditNotSent
 		if errors.As(err, &notSent) {
+			g.noteOutcome(o, "明确未发送")
 			g.invalidate("目标在提交前变化；未发送，旧动作已取消")
 			return err
 		}
 		var settled hostActionSettled
 		if errors.As(err, &settled) {
+			var action *tsffrontend.ActionSettledError
+			if errors.As(settled.error, &action) && action.Delivered {
+				g.noteOutcome(o, "已交付；重新连接")
+			} else {
+				g.noteOutcome(o, "明确未执行；重新连接")
+			}
 			g.invalidate(err.Error())
 			return err
 		}
+		g.noteOutcome(o, "待核对")
 		g.blocked = true
 		g.reviewTarget = t.target
 		g.last = "发送失败或结果不明；核对目标文本后重新绑定，不自动补发"
 		return fmt.Errorf("%s: %w", g.last, err)
 	}
 	if !g.valid(t) {
+		g.noteOutcome(o, "待核对")
 		g.blocked = true
 		g.reviewTarget = t.target
 		g.last = "发送期间焦点变化；结果不明，请核对文本并重新绑定"
 		return fmt.Errorf("%s", g.last)
 	}
+	g.noteOutcome(o, "已确认")
 	g.last = "输入事件已发送；实际宿主接收仍需观察"
 	return nil
+}
+
+// Strict finite labels: never retain actual inserted text or arbitrary key values.
+func actionLabel(o tk.Output) string {
+	if o.Text != "" {
+		return "文字/候选"
+	}
+	switch o.Key {
+	case "Backspace":
+		return "Backspace"
+	case "Delete":
+		return "Del"
+	case "CtrlA":
+		return "Ctrl+A"
+	case "CtrlC":
+		return "Ctrl+C"
+	case "CtrlV":
+		return "Ctrl+V"
+	case "CtrlX":
+		return "Ctrl+X"
+	case "CtrlZ":
+		return "Ctrl+Z"
+	case "CtrlY":
+		return "Ctrl+Y"
+	case "CtrlS":
+		return "Ctrl+S"
+	case "ArrowLeft", "ArrowRight", "LineUp", "LineDown":
+		return "方向键"
+	case "ShiftLeft", "ShiftRight", "ShiftUp", "ShiftDown":
+		return "Shift+方向键"
+	case "Home", "End", "LineStart", "LineEnd":
+		return "Home/End"
+	case "PageUp", "PageDown":
+		return "PageUp/Down"
+	case "Enter", "Tab":
+		return o.Key
+	case "PairRound", "PairSquare", "PairBook", "PairSingle", "PairDouble", "PairASCII":
+		return "成对标点"
+	default:
+		return "其他编辑"
+	}
+}
+func (g *deliveryGate) noteOutcome(o tk.Output, outcome string) {
+	label := actionLabel(o)
+	g.lastAction, g.lastOutcome = label, outcome
+	if outcome != "待核对" {
+		return
+	}
+	if g.unknownCounts == nil {
+		g.unknownCounts = make(map[string]uint64)
+	}
+	if g.unknownCounts[label] != ^uint64(0) {
+		g.unknownCounts[label]++
+	}
+}
+func (g *deliveryGate) unknownSummary() string {
+	if len(g.unknownCounts) == 0 {
+		return "本次运行未记录待核对"
+	}
+	keys := make([]string, 0, len(g.unknownCounts))
+	for k := range g.unknownCounts {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if g.unknownCounts[keys[i]] != g.unknownCounts[keys[j]] {
+			return g.unknownCounts[keys[i]] > g.unknownCounts[keys[j]]
+		}
+		return keys[i] < keys[j]
+	})
+	var parts []string
+	for _, k := range keys[:min(3, len(keys))] {
+		parts = append(parts, fmt.Sprintf("%s %d", k, g.unknownCounts[k]))
+	}
+	if len(keys) > 3 {
+		parts = append(parts, fmt.Sprintf("另 %d 类", len(keys)-3))
+	}
+	return "待核对计数：" + strings.Join(parts, " · ")
 }

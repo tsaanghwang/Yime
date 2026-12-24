@@ -80,6 +80,9 @@ func DialWithTrace(pid, thread uint32, window, focus uint64, trace *Trace) (*Cli
 func (p *pipeTransport) transfer(buffer []byte, write bool) (uint32, error) {
 	event, _, err := eventCreate.Call(0, 1, 0, 0)
 	if event == 0 {
+		if write {
+			return 0, &requestNotWrittenError{reason: "TSF write event not created"}
+		}
 		return 0, err
 	}
 	defer syscall.CloseHandle(syscall.Handle(event))
@@ -111,7 +114,7 @@ func (p *pipeTransport) Exchange(request []byte) ([]byte, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
-		return nil, errors.New("TSF pipe closed")
+		return nil, &requestNotWrittenError{reason: "TSF pipe closed before write"}
 	}
 	n, err := p.transfer(request, true)
 	if err != nil {

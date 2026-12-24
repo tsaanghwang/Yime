@@ -1325,11 +1325,19 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             if (phase == Phase::Editing) {
                 if (!lease || !lease->completed) return;
                 const bool ok = lease->active && lease->outcome == S_OK;
+                // A completed but never-attempted edit can be classified as a
+                // known no-op only after revoking its lease. A delayed callback
+                // must not obtain permission after we issue this receipt.
+                if (!ok && !lease->attempted) {
+                    closeAfterWrite = true;
+                    invalidate();
+                    reply(false, "edit-not-sent"); return;
+                }
                 closeAfterWrite = !ok;
                 const char* success = "applied";
                 if (lease->noOp == Lease::NoOp::DeleteBoundary) success = "delete-boundary";
                 if (lease->noOp == Lease::NoOp::NavigationLimit) success = "navigation-limit";
-                reply(ok, ok ? success : lease->attempted ? "unknown" : "failed"); return;
+                reply(ok, ok ? success : "unknown"); return;
             }
             if (phase == Phase::HostKey) {
                 if (!hostKey.up && GetTickCount64() <= hostKey.deadline) return;

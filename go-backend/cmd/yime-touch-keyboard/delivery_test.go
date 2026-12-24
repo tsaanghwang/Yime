@@ -252,3 +252,49 @@ func TestHostControllerEmitsCommitsNotCompositionAndStopsOnFailure(t *testing.T)
 		t.Fatal("fault accepted new action")
 	}
 }
+
+// A verified no-op must stay a no-op even if focus changes before the
+// frontend processes the reply. Conversely a lost receipt never permits
+// automatic rebinding or a replay. This same test covers every host command.
+func TestWholeBoardKnownNoOpAfterFocusChange(t *testing.T) {
+	keys := []string{"ArrowLeft", "ArrowRight", "LineUp", "LineDown", "LineStart", "LineEnd", "PageUp", "PageDown", "Backspace", "Delete", "CtrlA", "CtrlC", "CtrlX", "CtrlV", "CtrlZ", "CtrlY", "CtrlS", "ShiftLeft", "ShiftRight", "ShiftUp", "ShiftDown"}
+	for _, key := range keys {
+		t.Run(key, func(t *testing.T) {
+			start, next := hostTarget{1, 2, 3, 4}, hostTarget{5, 6, 7, 8}
+			current := start
+			g := &deliveryGate{current: func() hostTarget { return current }}
+			if g.bindAutomatic(current) != nil {
+				t.Fatal("bind")
+			}
+			old := g.ticket()
+			calls := 0
+			g.send = func(hostTarget, tk.Output) error { current = next; calls++; return tsffrontend.ErrKeyExpired }
+			if g.deliver(old, "old", tk.Output{Key: key}) == nil || g.blocked || g.valid(old) || calls != 1 {
+				t.Fatal("confirmed no-op caused false review")
+			}
+			if g.bindAutomatic(next) != nil {
+				t.Fatal("no-op could not rebind")
+			}
+			g.send = func(hostTarget, tk.Output) error { calls++; return errors.New("missing receipt") }
+			if g.deliver(old, "old", tk.Output{Key: key}) == nil || calls != 1 {
+				t.Fatal("old action replay")
+			}
+			if g.deliver(g.ticket(), "new", tk.Output{Key: key}) == nil || !g.blocked || calls != 2 || g.unknownCounts[actionLabel(tk.Output{Key: key})] != 1 {
+				t.Fatal("genuine unknown did not remain protected and counted")
+			}
+			if g.bindAutomatic(next) == nil {
+				t.Fatal("unknown auto rebound")
+			}
+		})
+	}
+}
+func TestOutcomeSummaryNeverRecordsText(t *testing.T) {
+	g := &deliveryGate{}
+	g.noteOutcome(tk.Output{Text: "private sample"}, "待核对")
+	g.noteOutcome(tk.Output{Key: "private key"}, "待核对")
+	g.noteOutcome(tk.Output{Key: "CtrlV"}, "待核对")
+	g.noteOutcome(tk.Output{Key: "CtrlV"}, "待核对")
+	if g.unknownCounts["文字/候选"] != 1 || g.unknownCounts["其他编辑"] != 1 || g.unknownCounts["Ctrl+V"] != 2 || g.unknownSummary() != "待核对计数：Ctrl+V 2 · 其他编辑 1 · 文字/候选 1" {
+		t.Fatal(g.unknownSummary())
+	}
+}

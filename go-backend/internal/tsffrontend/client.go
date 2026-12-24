@@ -37,15 +37,19 @@ var (
 // TIP explicitly rejected the edit before dispatching a write. Neither requires
 // review; subsequent input requires a fresh binding and action.
 type ActionSettledError struct {
-	Delivered    bool
-	EditRejected bool
-	Reason       string
+	Delivered     bool
+	EditRejected  bool
+	NotDispatched bool // no request crossed the transport
+	Reason        string
 }
 
 // Keep existing host-key callers on the same common outcome type.
 type KeySettledError = ActionSettledError
 
 func (e *ActionSettledError) Error() string {
+	if e.NotDispatched {
+		return "请求尚未发送；重新连接当前输入区"
+	}
 	if e.EditRejected {
 		return "编辑请求在写入前被拒绝；等待当前正文：" + e.Reason
 	}
@@ -81,6 +85,13 @@ func ConfirmedNoOp(key string, err error) bool {
 	}
 	return false
 }
+
+// Only the transport can attest that its write primitive was never invoked.
+// WriteFile/overlapped/read errors after starting a write are deliberately NOT
+// included: absence of a response cannot prove absence of an edit.
+type requestNotWrittenError struct{ reason string }
+
+func (e *requestNotWrittenError) Error() string { return e.reason }
 
 type Transport interface {
 	Exchange([]byte) ([]byte, error)
@@ -146,8 +157,12 @@ func (c *Client) call(operation string, fields map[string]any, outcome string, a
 			}
 		}
 	}
+	mutating := operation == "edit" || operation == "key"
 	if c.closed {
 		c.record(event, "closed")
+		if mutating {
+			return &ActionSettledError{NotDispatched: true, Reason: "client-closed"}
+		}
 		return errors.New("TSF session stopped; a new session is required, no replay")
 	}
 	stage := "not-sent"
@@ -158,6 +173,9 @@ func (c *Client) call(operation string, fields map[string]any, outcome string, a
 		return err
 	}
 	if c.sequence == ^uint64(0) {
+		if mutating {
+			return fail(&ActionSettledError{NotDispatched: true, Reason: "sequence-exhausted"})
+		}
 		return fail(errors.New("TSF sequence exhausted"))
 	}
 	c.sequence++
@@ -171,13 +189,21 @@ func (c *Client) call(operation string, fields map[string]any, outcome string, a
 	}
 	raw, err := json.Marshal(request)
 	if err != nil || len(raw) >= 16384 {
+		if mutating {
+			return fail(&ActionSettledError{NotDispatched: true, Reason: "request-not-encoded"})
+		}
 		return fail(errors.New("TSF request exceeds limit"))
 	}
 	c.record(event, "exchange")
 	stage = "transport-error"
 	raw, err = c.transport.Exchange(append(raw, '\n'))
 	if err != nil {
-		if operation == "edit" || operation == "key" {
+		var notWritten *requestNotWrittenError
+		if mutating && errors.As(err, &notWritten) {
+			stage = "not-sent"
+			return fail(&ActionSettledError{NotDispatched: true, Reason: "transport-before-write"})
+		}
+		if mutating {
 			return fail(fmt.Errorf("TSF %s result unknown; no replay: %w", operation, err))
 		}
 		return fail(fmt.Errorf("TSF %s transport failed; no replay: %w", operation, err))
@@ -229,6 +255,10 @@ func (c *Client) call(operation string, fields map[string]any, outcome string, a
 			c.record(event, r.Outcome)
 			return noOp
 		}
+	}
+	if operation == "edit" && !r.OK && r.Outcome == "edit-not-sent" && r.Reason == "" && r.ActivationID == c.activationID {
+		stage = "edit-not-sent"
+		return fail(&ActionSettledError{EditRejected: true, Reason: "no-write-started"})
 	}
 	// The native endpoint emits failed + a fixed session rejection reason only
 	// before dispatching an edit. A failed reply without such a reason (including

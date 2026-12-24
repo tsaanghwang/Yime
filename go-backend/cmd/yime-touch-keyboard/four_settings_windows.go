@@ -212,9 +212,9 @@ func (a *ui) fourPrefDraw(dc uintptr, b rect) {
 		line := func(s string, y int32) { label(s, rect{w / 4, h * y / 100, w, h * (y + 12) / 100}, muted) }
 		switch m.info {
 		case 0:
-			latest := a.host.last
-			if a.touchMessage != "" {
-				latest = a.touchMessage
+			latest := "暂无交付结果"
+			if a.host.lastAction != "" {
+				latest = a.host.lastAction + " · " + a.host.lastOutcome
 			}
 			line(latest, 39)
 			if a.reviewing() {
@@ -222,7 +222,7 @@ func (a *ui) fourPrefDraw(dc uintptr, b rect) {
 			} else {
 				line("上次回执不代表正文结果", 52)
 			}
-			line(fmt.Sprintf("%s · %s · %s", map[int]string{0: "中文", 1: "英文"}[f.lang], fourModeNames[mode], lock), 65)
+			line(a.host.unknownSummary(), 65)
 		case 1:
 			n := a.fourRuler(dc, w, h, h*52/100, accent)
 			line(fmt.Sprintf("参考长度 %d mm", n), 54)
