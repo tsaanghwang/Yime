@@ -43,8 +43,24 @@ func (a *ui) fourAction(action nativeCNAction) (bool, error) {
 	if installed && (a.host == nil || a.follow == nil || p.bridge != nil) {
 		return true, fmt.Errorf("未连接安装版 TSF")
 	}
-	if installed && action.Kind == "command" && action.Value == "settings" && a.host.blocked {
-		a.resumeAutoFocus()
+	if installed && action.Kind == "command" && action.Value == "settings" {
+		if a.hostBusy || a.hasLocalInput() || p.snapshot.SymbolChoice || len(p.snapshot.State.Candidates) != 0 || len(v.contacts) != 0 || f.grid != nil || f.drag != nil || a.review.pressed {
+			return true, nil
+		}
+		clear(v.latched)
+		if !v.prefs.initialized {
+			v.prefs.face = 2
+			v.prefs.cand = 2
+			v.prefs.initialized = true
+		}
+		v.prefs.open = true
+		v.prefs.page = 0
+		v.prefs.section = 0
+		v.prefs.note = ""
+		v.prefs.key = 0
+		v.prefs.bounds = rect{}
+		a.review.button = rect{}
+		a.invalidate()
 		return true, nil
 	}
 	if installed && !(action.Kind == "command" && a.nativeWindowControl(nativeCNKey{Action: action})) &&
@@ -77,6 +93,13 @@ func (a *ui) fourAction(action nativeCNAction) (bool, error) {
 		return false, nil
 	}
 	mode, lang := f.mode, f.lang
+	if installed && a.host.blocked && a.reviewing() && (action.Value == "language" || action.Value == "settings" || action.Value == "size" || action.Value == "symbols" || action.Value == "candidateToggle") {
+		if raw || len(v.contacts) != 0 || f.drag != nil || f.grid != nil || a.review.pressed {
+			return true, nil
+		}
+		a.review.button = rect{}
+		defer a.invalidate()
+	}
 	switch action.Value {
 	case "language":
 		lang = 1 - lang

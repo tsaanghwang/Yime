@@ -63,6 +63,7 @@ const (
 const nativeCNPopupDelay = 420 * time.Millisecond
 
 type nativeCNView struct {
+	prefs     fourPreferences
 	four      *fourBoards
 	spec      nativeCNContract
 	palette   keyboardlab.CNPhase1Palette
@@ -106,6 +107,7 @@ func newNativeCNView(root, layoutID string) (*nativeCNView, error) {
 }
 
 func (v *nativeCNView) cancel() {
+	v.prefs.key = 0
 	if v.four != nil {
 		v.four.grid = nil
 		v.four.stripStart = 0
@@ -178,6 +180,10 @@ func (a *ui) nativeCandidateBox(i, count int) rect {
 	return a.nativeBox(1.5+float64(i)*w, 0, w, nativeCandidateCollapsedU)
 }
 func (a *ui) nativeDown(id uint32, x, y int32) {
+	if a.nativeCN.prefs.open {
+		a.fourPrefDown(id, x, y)
+		return
+	}
 	v := a.nativeCN
 	if h := a.hold; h != nil {
 		h.g.consumed = true
@@ -195,6 +201,12 @@ func (a *ui) nativeDown(id uint32, x, y int32) {
 		}
 	}
 	if a.hostBusy || a.autoMinimized || v.contacts[id] != nil {
+		return
+	}
+	if a.reviewDown(id, x, y) {
+		return
+	}
+	if f := v.four; f != nil && f.noBand && a.o.InstalledTSF && (a.preview.fault || a.tsf == nil) && inside(f.reviewStrip(), x, y) {
 		return
 	}
 	if f := v.four; f != nil {
@@ -331,6 +343,16 @@ func (a *ui) nativeDown(id uint32, x, y int32) {
 	}
 }
 func (a *ui) nativeMove(id uint32, x, y int32) {
+	if a.nativeCN.prefs.open {
+		m := &a.nativeCN.prefs
+		if m.key > 0 && (id != m.id || !inside(m.box(m.key-1), x, y)) {
+			m.key = 0
+		}
+		return
+	}
+	if a.review.pressed && a.review.id == id && !inside(a.review.button, x, y) {
+		a.review.pressed = false
+	}
 	if f := a.nativeCN.four; f != nil && f.drag != nil {
 		if f.drag.id == id {
 			f.moveWindow(a.h, x, y)
@@ -338,6 +360,23 @@ func (a *ui) nativeMove(id uint32, x, y int32) {
 		return
 	}
 	if g := a.nativeCN.contacts[id]; g != nil {
+
+		v := a.nativeCN
+		if f := v.four; f != nil && f.noBand && g.key >= 0 && g.key < len(v.spec.Keys) && v.spec.Keys[g.key].Action.Value == "settings" {
+			if len(v.contacts) != 1 || a.review.pressed || a.hostBusy || g.generation != a.cancelGeneration || g.stamp != a.preview.stamp() {
+				g.consumed = true
+				return
+			}
+			if !g.consumed && a.h != 0 && f.pullGear(x-g.x, y-g.y) {
+				g.consumed = true
+				delete(v.contacts, id)
+				f.lastTap = fourTap{}
+				f.drag = &fourDrag{id: id, anchor: point{g.x, g.y}, work: currentMonitor(a.h).Work, started: time.Now(), moved: true}
+				f.moveWindow(a.h, x, y)
+				a.invalidate()
+				return
+			}
+		}
 		if g.grid != nil {
 			a.gridMove(g, x, y)
 			return
@@ -394,6 +433,13 @@ func (a *ui) nativeMove(id uint32, x, y int32) {
 	}
 }
 func (a *ui) nativeUp(id uint32, x, y int32) {
+	if a.nativeCN.prefs.open {
+		a.fourPrefUp(id, x, y)
+		return
+	}
+	if a.reviewUp(id, x, y) {
+		return
+	}
 	// This also runs inside the host IPC message pump. Never drop the
 	// release of a held key merely because a status/key request is busy.
 	if g := a.nativeCN.contacts[id]; g != nil {
@@ -435,6 +481,14 @@ func (a *ui) nativeUp(id uint32, x, y int32) {
 	}
 	if !g.forward {
 		a.nativeMove(id, x, y)
+		if g.consumed {
+			if f := v.four; f != nil && f.drag != nil && f.drag.id == id {
+				f.finishBand(a.h, time.Now())
+			}
+			delete(v.contacts, id)
+			a.invalidate()
+			return
+		}
 	}
 	delete(v.contacts, id)
 	defer a.invalidate()
@@ -630,6 +684,9 @@ func (a *ui) nativeFeedback(err error, click bool) {
 
 func (a *ui) nativeAction(action nativeCNAction, stamp previewStamp) error {
 	p, v := a.preview, a.nativeCN
+	if a.reviewing() && (action.Kind != "command" || (action.Value != "settings" && action.Value != "size" && action.Value != "symbols" && action.Value != "candidateToggle" && action.Value != "language" && action.Value != "hideToTray")) {
+		return nil
+	}
 	if stamp != p.stamp() {
 		return nil
 	}
@@ -670,7 +727,9 @@ func (a *ui) nativeAction(action nativeCNAction, stamp previewStamp) error {
 				return a.rebindOwnDemo()
 			}
 			if a.o.InstalledTSF && a.host != nil && a.host.blocked {
-				a.resumeAutoFocus() // Explicit acknowledgement, not a replay.
+				if !a.reviewing() {
+					a.resumeAutoFocus()
+				}
 				return nil
 			}
 			if a.h != 0 {

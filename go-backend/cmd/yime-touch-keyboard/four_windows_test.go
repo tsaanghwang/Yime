@@ -342,3 +342,482 @@ func TestFourTrayAndRender(t *testing.T) {
 		assertTrayVisibility(t, a, trayVisible)
 	}
 }
+
+func TestFourPanelPending(t *testing.T) {
+	a, _ := trayFixture(t, true)
+	attachFour(t, a)
+	a.nativeCN.selectBoard(wide56, 0)
+	a.fourGeometry()
+	a.host.blocked = true
+	old := a.host.current()
+	a.host.reviewTarget = old
+	a.host.send = nil
+	tap := func(cmd string) {
+		for _, key := range a.nativeCN.spec.Keys {
+			if key.Action.Value == cmd && key.Action.Kind == "command" {
+				touchKey(t, a, 7, key.ID)()
+				return
+			}
+		}
+		t.Fatal("missing ", cmd)
+	}
+	for i := 0; i < 4; i++ {
+		oldWidth := a.o.NativeCNWide
+		tap("settings")
+		m := &a.nativeCN.prefs
+		if !m.open || oldWidth != a.o.NativeCNWide {
+			t.Fatal("gear")
+		}
+		m.bounds = rect{0, 0, 1200, 640}
+		for j := 1; j < len(fourPrefKeys); j++ {
+			gridTap(a, m.box(j))
+		}
+		if !a.host.blocked || !m.open || a.nativeCN.lock == "shiftLock" || a.o.NativeCNWide != oldWidth || a.nativeCN.four.mode != wide56 || a.nativeCN.four.lang != i%2 || a.preferredHostMode != "" {
+			t.Fatal("read only")
+		}
+		x, y := gridCenter(m.box(0))
+		a.down(51, x, y)
+		a.move(51, x, y+300)
+		a.up(51, x, y)
+		if !m.open {
+			t.Fatal("stale release")
+		}
+		gridTap(a, m.box(0))
+		if m.open || !a.host.blocked {
+			t.Fatal("return")
+		}
+		tap("language")
+		if a.nativeCN.four.lang != (i+1)%2 {
+			t.Fatal("language")
+		}
+		tap("ctrl")
+		if !a.host.blocked || a.host.reviewTarget != old || len(a.nativeCN.contacts) > 0 || len(a.nativeCN.latched) > 0 || a.host.valid(a.host.ticket()) {
+			t.Fatal("gate")
+		}
+	}
+}
+
+func TestFourBoardsPending(t *testing.T) {
+	a, _ := trayFixture(t, true)
+	attachFour(t, a)
+	a.nativeCN.selectBoard(wide56, 0)
+	a.fourGeometry()
+	a.host.blocked = true
+	a.host.send = nil
+	old := a.host.current()
+	a.host.reviewTarget = old
+	check := func(mode int) {
+		if a.nativeCN.four.mode != mode || !a.host.blocked || a.host.reviewTarget != old || a.host.valid(a.host.ticket()) || len(a.nativeCN.contacts) > 0 || a.currentGrid() != nil || a.preview.snapshot.State.RawInput != "" {
+			t.Fatal("guard", mode, a.nativeCN.four.mode)
+		}
+	}
+	for i := 0; i < 6; i++ {
+		gridToggle(t, a, i%2)
+		check(wide56)
+		touchKey(t, a, 7, "⌨")()
+		check(compact48)
+		gridTap(a, a.nativeCN.four.candidateStrip())
+		check(compact48)
+		touchKey(t, a, 7, "符")()
+		check(symbols48)
+		gridTap(a, a.nativeCN.four.candidateStrip())
+		check(symbols48)
+		touchKey(t, a, 7, "返回")()
+		check(compact48)
+		touchKey(t, a, 7, "⌨")()
+		check(wide56)
+	}
+}
+
+func TestFourProtectedGrid(t *testing.T) {
+	for _, mode := range []int{wide56, compact48, symbols48} {
+		a, _ := trayFixture(t, true)
+		longGridFixture(t, a, mode)
+		gridToggle(t, a, 0)
+		b := a.currentGrid()
+		if b == nil {
+			t.Fatal("missing fixture grid")
+		}
+		before := a.preview.stamp()
+		a.host.blocked = true
+		a.host.send = nil
+		a.host.reviewTarget = a.host.current()
+		gridTap(a, b.cell(0))
+		gridToggle(t, a, 1)
+		if !a.host.blocked || a.preview.stamp() != before || a.currentGrid() != b || len(a.nativeCN.contacts) != 0 {
+			t.Fatal("grid changed", mode)
+		}
+	}
+}
+
+func TestFourStyle(t *testing.T) {
+	a, _ := trayFixture(t, true)
+	attachFour(t, a)
+	a.nativeCN.selectBoard(wide56, 0)
+	a.fourGeometry()
+	m := &a.nativeCN.prefs
+	a.host.blocked = true
+	a.host.send = nil
+	a.host.reviewTarget = a.host.current()
+	m.open = true
+	for _, b := range []rect{{0, 0, 843, 639}, {0, 0, 2993, 1033}} {
+		m.bounds = b
+		for _, page := range []int{0, 1, 2, 3, 4} {
+			m.page = min(page, 3)
+			m.pad = page == 4
+			for i := 0; i < 29; i++ {
+				if m.cmd(i) == "" {
+					continue
+				}
+				x, y := gridCenter(m.box(i))
+				for j := 0; j < 29; j++ {
+					if inside(m.box(j), x, y) != (i == j) {
+						t.Fatal("box", i, j)
+					}
+				}
+			}
+		}
+		m.pad = false
+		gridTap(a, m.box(11))
+		if m.page != 1 {
+			t.Fatal("tab")
+		}
+		a.o.KeySound = "click"
+		for i := 1; i <= 9; i++ {
+			gridTap(a, m.box(i))
+		}
+		if !a.host.blocked || m.blue || a.o.KeySound != "click" {
+			t.Fatal("readonly")
+		}
+		gridTap(a, m.box(12))
+		gridTap(a, m.box(2))
+		if !m.ruler || !m.open || !a.host.blocked {
+			t.Fatal("ruler")
+		}
+		gridTap(a, m.box(10))
+	}
+	for _, k := range []string{"ocean", "fontM", "candL", "sound"} {
+		if !a.fourStyleChoice(k) {
+			t.Fatal(k)
+		}
+	}
+	if !m.blue || m.face != 1 || m.candPx(100) != 100 || a.o.KeySound != "off" || !a.host.blocked {
+		t.Fatal("style")
+	}
+}
+
+func TestFourCal(t *testing.T) {
+	a, _ := trayFixture(t, true)
+	attachFour(t, a)
+	a.h = 0
+	a.ppm = 9
+	a.host.blocked = true
+	m := &a.nativeCN.prefs
+	m.open = true
+	m.bounds = rect{0, 0, 2993, 1033}
+	gridTap(a, m.box(13))
+	if m.page != 3 {
+		t.Fatal("tab")
+	}
+	for i := 1; i <= 7; i++ {
+		gridTap(a, m.box(i))
+	}
+	if m.symbols || m.pad || a.ppm != 9 || !a.host.blocked {
+		t.Fatal("read only")
+	}
+	for _, k := range []string{"plus", "physicalReset", "measure", "measure:9", "measure:0", "measure:apply"} {
+		if !m.fourCalibrate(a, k) {
+			t.Fatal(k)
+		}
+	}
+	if a.ppm != 10 || m.pad {
+		t.Fatal("calibration")
+	}
+	m.digits = "0"
+	if m.fourCalibrate(a, "measure:apply") || a.ppm != 10 {
+		t.Fatal("bad input")
+	}
+	m.fourCalibrate(a, "physicalReset")
+	if a.ppm != 9 || !a.host.blocked {
+		t.Fatal("reset")
+	}
+}
+
+func TestFourSizing(t *testing.T) {
+	m := fourPreferences{}
+	if m.cmd(1) != "symbols26" || m.cmd(2) != "ids26" || m.cmd(3) != "developer" {
+		t.Fatal("display")
+	}
+	m.page = 3
+	for i, k := range []string{"back", "zoomTab", "fitTab", "physicalTab", "minus", "reset", "plus", "", "", ""} {
+		if m.cmd(i) != k {
+			t.Fatal(i, k)
+		}
+	}
+	m.pad = true
+	for i := 1; i <= 9; i++ {
+		if m.cmd(i) != "" {
+			t.Fatal("hidden button")
+		}
+	}
+}
+
+func TestFourWidth(t *testing.T) {
+	a, _ := trayFixture(t, true)
+	attachFour(t, a)
+	a.h = 0
+	a.ppm = 8.576
+	a.host.blocked = true
+	a.host.send = nil
+	v := a.nativeCN
+	f := v.four
+	for _, width := range []int{5120, 2994, 2993, 2992, 2400, 1920, 1600} {
+		a.sizeFour(rect{0, 0, int32(width), 2160})
+		v.selectBoard(wide56, 0)
+		a.fourAdjustWidth("reset")
+		w, h, _ := a.fourGeometry()
+		if !a.fourAdjustWidth("width") {
+			t.Fatal("fit")
+		}
+		ww, hh, _ := a.fourGeometry()
+		if ww != width || hh != h || width < 2993 && f.unitX != f.unitY || width >= 2993 && w != 2993 {
+			t.Fatal(width, w, h, ww, hh)
+		}
+		if width > 3100 {
+			if !a.fourAdjustWidth("plus") {
+				t.Fatal("height")
+			}
+			a.fourAdjustWidth("reset")
+		}
+		if !a.fourAdjustWidth("minus") && width > 2993 {
+			t.Fatal("minus")
+		}
+		x, y, _ := a.fourGeometry()
+		if x != ww || y > hh || width == 5120 && y >= hh {
+			t.Fatal(x, y)
+		}
+		if v.prefs.delta[0] != 0 && !a.fourAdjustWidth("plus") {
+			t.Fatal("plus")
+		}
+		v.selectBoard(compact48, 0)
+		a.fourAdjustWidth("minus")
+		v.selectBoard(wide56, 0)
+		r, ry, _ := a.fourGeometry()
+		if r != width || ry != hh {
+			t.Fatal("switch")
+		}
+		a.fourAdjustWidth("reset")
+		if !a.o.NativeCNWide {
+			t.Fatal("reset affected fit")
+		}
+		a.fourAdjustWidth("width")
+		rw, rh, _ := a.fourGeometry()
+		if rw != w || rh != h || a.o.NativeCNWide || a.ppm != 8.576 || !a.host.blocked {
+			t.Fatal("reset")
+		}
+		t.Log(width, w, h, ww, hh, x, y, rw, rh)
+	}
+}
+
+func TestFourSplit(t *testing.T) {
+	a, _ := trayFixture(t, true)
+	attachFour(t, a)
+	a.h = 0
+	a.ppm = 8.576
+	a.sizeFour(rect{0, 0, 5120, 2160})
+	v := a.nativeCN
+	v.selectBoard(wide56, 0)
+	m := &v.prefs
+	m.open = true
+	m.page = 3
+	m.bounds = rect{0, 0, 2993, 1033}
+	a.host.blocked = true
+	a.host.send = nil
+	for i := 1; i <= 3; i++ {
+		gridTap(a, m.box(i))
+		if m.section != i-1 {
+			t.Fatal("section")
+		}
+		for j := 4; j <= 6; j++ {
+			gridTap(a, m.box(j))
+		}
+	}
+	if m.pad || a.ppm != 8.576 || a.o.NativeCNWide || m.delta[0] != 0 || !a.host.blocked {
+		t.Fatal("read only")
+	}
+	a.fourAdjustWidth("plus")
+	a.fourAdjustWidth("width")
+	m.digits = "99"
+	m.base = a.ppm
+	if !m.fourCalibrate(a, "measure:apply") || a.ppm <= m.base || m.delta[0] != 1 || !a.o.NativeCNWide {
+		t.Fatal("physical")
+	}
+	calibrated := a.ppm
+	a.fourAdjustWidth("reset")
+	if a.ppm != calibrated || m.delta[0] != 0 || !a.o.NativeCNWide {
+		t.Fatal("zoom")
+	}
+	a.fourAdjustWidth("width")
+	if a.ppm != calibrated || a.o.NativeCNWide {
+		t.Fatal("width")
+	}
+	m.fourCalibrate(a, "physicalReset")
+	if a.ppm != 8.576 || !a.host.blocked {
+		t.Fatal("restore")
+	}
+}
+
+func TestFourDeveloper(t *testing.T) {
+	a, _ := trayFixture(t, true)
+	attachFour(t, a)
+	a.h = 0
+	a.ppm = 8.576
+	a.sizeFour(rect{0, 0, 5120, 2160})
+	v := a.nativeCN
+	v.selectBoard(wide56, 0)
+	m := &v.prefs
+	m.developer = true
+	if m.cmd(1) != "quiet" || m.cmd(3) != "" {
+		t.Fatal("developer routing")
+	}
+	f := v.four
+	w, h, _ := a.fourGeometry()
+	bh := int(f.bandHeight())
+	f.noBand = true
+	x, y, _ := a.fourGeometry()
+	if x != w || f.bandHeight() != 0 || bh <= 0 || h-y < bh-1 || h-y > bh+1 {
+		t.Fatal(w, h, x, y, bh)
+	}
+}
+
+func TestFourGearDrag(t *testing.T) {
+	f := &fourBoards{unitY: 160}
+	if f.pullGear(100, 0) {
+		t.Fatal("status enabled")
+	}
+	f.noBand = true
+	if f.pullGear(8, 8) || !f.pullGear(-30, 0) || !f.pullGear(0, 30) {
+		t.Fatal("gear threshold")
+	}
+}
+
+func TestFourTrio(t *testing.T) {
+	a, _ := trayFixture(t, true)
+	attachFour(t, a)
+	a.h = 0
+	a.ppm = 8.576
+	v := a.nativeCN
+	f := v.four
+	f.noBand = true
+	for mode := 0; mode < 3; mode++ {
+		for lang := 0; lang < 2; lang++ {
+			v.selectBoard(mode, lang)
+			a.sizeFour(rect{0, 0, 5120, 2160})
+			a.fourGeometry()
+			bar := f.reviewStrip()
+			gears := 0
+			for _, k := range v.spec.Keys {
+				if k.Action.Value != "settings" && k.Action.Value != "hideToTray" {
+					continue
+				}
+				b := a.nativeKeyBox(k)
+				if k.Action.Value == "settings" {
+					gears++
+				}
+				if b.L < bar.R && bar.L < b.R && b.T < bar.B && bar.T < b.B {
+					t.Fatalf("overlap %d %d %v %v", mode, lang, bar, b)
+				}
+			}
+			if gears != 1 {
+				t.Fatal(mode, lang, gears)
+			}
+		}
+	}
+}
+
+// The settings panel is not an acknowledgement. A verified read-only probe
+// permits the independent button on the original target; it never sends an
+// edit, unlocks another document, or revives the old gesture.
+func TestFourReviewAndSettingsShareProtection(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	first := &autoUITestSession{keyErr: errors.New("host receipt unknown")}
+	second := &autoUITestSession{}
+	next := frontendSession(first)
+	a, current := autoUIFixture(t, func(hostTarget) (frontendSession, error) { return next, nil })
+	attachFour(t, a)
+	a.o.Preview, a.o.TrayPreview = false, false
+	a.o.NativeCN = true
+	now := time.Now()
+	settleAutoUI(t, a, now, func() bool { return a.tsf == first })
+	origin := *current
+	tap := func(label string) { nativeTap(t, a, findFour(t, a, label)) }
+	tap("Backspace")
+	if !a.host.blocked || a.host.reviewTarget != origin || first.edits != 1 {
+		t.Fatal("missing original review")
+	}
+	next = second
+	*current = hostTarget{31, 32, 33, 34}
+	a.autoFocusChanged()
+	settleAutoUI(t, a, now.Add(2*time.Second), func() bool { return a.review.ok && a.review.target == *current })
+	if a.reviewReady() || a.tsf != nil || !a.host.blocked {
+		t.Fatal("foreign probe unlocked input")
+	}
+	a.review.button = rect{15, 15, 90, 60}
+	gridTap(a, a.review.button)
+	if !a.host.blocked {
+		t.Fatal("foreign acknowledgement unlocked")
+	}
+	tap("Backspace")
+	if _, edits, _ := second.counts(); edits != 0 {
+		t.Fatal("foreign edit")
+	}
+	*current = origin
+	a.autoFocusChanged()
+	settleAutoUI(t, a, now.Add(4*time.Second), func() bool { return a.reviewReady() })
+	// Open/close through the real gear, then toggle the original developer preference.
+	for _, key := range a.nativeCN.spec.Keys {
+		if key.Action.Value == "settings" {
+			nativeTap(t, a, key.ID)
+			break
+		}
+	}
+	m := &a.nativeCN.prefs
+	if !m.open || !a.host.blocked {
+		t.Fatal("settings acknowledged unknown delivery")
+	}
+	m.bounds = rect{0, 0, 1200, 640}
+	gridTap(a, m.box(3))
+	gridTap(a, m.box(1))
+	if !a.nativeCN.four.noBand || !a.host.blocked {
+		t.Fatal("hide band cleared protection or did not toggle")
+	}
+	gridTap(a, m.box(0))
+	if m.open || !a.host.blocked {
+		t.Fatal("settings return cleared protection")
+	}
+	// Make the button available in the same candidate region used by drawFour.
+	bar := a.nativeCN.four.reviewStrip()
+	bar.L += (bar.R - bar.L) / 2
+	a.review.button = bar
+	x, y := gridCenter(bar)
+	a.down(71, x, y)
+	a.move(71, bar.L-2, y)
+	a.up(71, x, y)
+	if !a.host.blocked {
+		t.Fatal("drag into confirmation acknowledged")
+	}
+	a.review.button = bar
+	gridTap(a, bar)
+	if a.host.blocked || a.host.reviewTarget != (hostTarget{}) {
+		t.Fatal("explicit review did not clear latch")
+	}
+	settleAutoUI(t, a, now.Add(6*time.Second), func() bool { return a.tsf == second })
+	if _, edits, _ := second.counts(); edits != 0 {
+		t.Fatal("review replayed old action")
+	}
+	tap("strip.a")
+	if _, edits, _ := second.counts(); edits != 1 {
+		t.Fatal("new gesture not delivered")
+	}
+}

@@ -26,13 +26,14 @@ type deliveryTicket struct {
 	epoch  uint64
 }
 type deliveryGate struct {
-	target  hostTarget
-	epoch   uint64
-	blocked bool
-	seen    map[string]bool
-	current func() hostTarget
-	send    func(hostTarget, tk.Output) error
-	last    string
+	target       hostTarget
+	epoch        uint64
+	blocked      bool
+	reviewTarget hostTarget // Origin of the unknown mutation; independent of later focus.
+	seen         map[string]bool
+	current      func() hostTarget
+	send         func(hostTarget, tk.Output) error
+	last         string
 }
 
 // Diagnostics pin their target provider for the entire run, including recovery
@@ -53,6 +54,7 @@ func (g *deliveryGate) bind(t hostTarget) error {
 	}
 	g.epoch++
 	g.target, g.blocked, g.seen = t, false, map[string]bool{}
+	g.reviewTarget = hostTarget{}
 	g.last = "目标已绑定；仅明确确认的文本会提交"
 	return nil
 }
@@ -99,11 +101,13 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 			return err
 		}
 		g.blocked = true
+		g.reviewTarget = t.target
 		g.last = "发送失败或结果不明；核对目标文本后重新绑定，不自动补发"
 		return fmt.Errorf("%s: %w", g.last, err)
 	}
 	if !g.valid(t) {
 		g.blocked = true
+		g.reviewTarget = t.target
 		g.last = "发送期间焦点变化；结果不明，请核对文本并重新绑定"
 		return fmt.Errorf("%s", g.last)
 	}

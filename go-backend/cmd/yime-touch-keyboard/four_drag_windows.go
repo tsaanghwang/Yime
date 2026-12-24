@@ -49,7 +49,7 @@ func (f *fourBoards) finishBand(hwnd uintptr, now time.Time) {
 }
 
 func (f *fourBoards) bandHeight() int32 {
-	return int32(math.Round(previewBand * f.unitY))
+	return int32(math.Round(f.bandU() * f.unitY))
 }
 
 func (f *fourBoards) position(work rect, w, h int32) rect {

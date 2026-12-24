@@ -43,7 +43,9 @@ func (a *ui) resumeAutoFocus() {
 	}
 	a.loseHostFocus("已结束旧会话；等待当前正文，旧提交不会补发")
 	a.traceUI("acknowledge")
-	a.host.blocked = false // This is the sole installed-UI acknowledgement path.
+	a.host.blocked = false // Explicit acknowledgement, never an edit or replay.
+	a.host.reviewTarget = hostTarget{}
+	a.review = fourReview{}
 	a.status = "已核对；等待当前正文，只接受新的输入"
 	a.touchMessage = ""
 	a.diagnosticSummary = ""
@@ -76,7 +78,13 @@ func (a *ui) pollAutoFocus(now time.Time) {
 		a.hostBusy = false
 		current := a.host.current()
 		adopt := stable && a.autoFocusAllowed() && !a.host.blocked && f.matches(r, current)
-		if r.binding {
+		if a.reviewing() && r.binding {
+			if r.client != nil {
+				go r.client.Close()
+			}
+			a.review.ok = stable && allowed && f.matches(r, current) && r.client != nil && r.err == nil
+			a.review.target, a.review.gen = current, f.generation
+		} else if r.binding {
 			if !adopt || r.err != nil {
 				if r.client != nil {
 					go r.client.Close()
@@ -115,6 +123,17 @@ func (a *ui) pollAutoFocus(now time.Time) {
 			a.recordAutoFocusDiagnostic(r.target, "auto-status", r.err)
 		}
 		a.invalidate()
+	}
+	if a.reviewing() {
+		current := a.host.current()
+		if a.review.ok && (!allowed || current != a.review.target || f.generation != a.review.gen) {
+			a.review.ok = false
+			a.invalidate()
+		}
+		if allowed && current != (hostTarget{}) && !f.pending && a.tsf == nil && now.Sub(f.lastAttempt) >= time.Second && len(a.nativeCN.contacts) == 0 && !a.review.pressed && a.nativeCN.prefs.key == 0 {
+			f.start(now, current, nil)
+		}
+		return
 	}
 	if !a.autoFocusAllowed() || a.host.blocked || f.pending || len(a.previewTouches) != 0 || a.nativeCN != nil && len(a.nativeCN.contacts) != 0 {
 		return
@@ -205,4 +224,75 @@ func (a *ui) recordAutoFocusDiagnostic(target hostTarget, stage string, err erro
 		return
 	}
 	a.recordFrontendDiagnostic(d, stage, err)
+}
+
+// Review is a UI latch. Read-only discovery can enable acknowledgement, but
+// can never authorize a new edit while the shared delivery gate is blocked.
+// The original target is retained until an explicit acknowledgement.
+type fourReview struct {
+	ok, pressed            bool
+	gen, epoch, contactGen uint64
+	target                 hostTarget
+	id                     uint32
+	button                 rect
+}
+
+func (a *ui) reviewing() bool {
+	return a.o.InstalledTSF && a.nativeCN != nil && a.nativeCN.four != nil && a.host != nil && a.host.blocked
+}
+func (a *ui) closedOrigin() bool {
+	if !a.reviewing() || a.h == 0 {
+		return false
+	}
+	origin := a.host.reviewTarget
+	if origin.Window == 0 || origin == a.review.target {
+		return false
+	}
+	// A merely hidden or inactive document is not a closed document.
+	w, _, _ := U("IsWindow").Call(origin.Window)
+	f, _, _ := U("IsWindow").Call(origin.Focus)
+	return w == 0 && f == 0
+}
+func (a *ui) reviewReady() bool {
+	r := a.review
+	return a.reviewing() && r.ok && a.follow != nil && a.follow.generation == r.gen && a.autoFocusAllowed() && (r.target == a.host.reviewTarget || a.closedOrigin()) && a.host.current() == r.target
+}
+func (a *ui) reviewDown(id uint32, x, y int32) bool {
+	if !a.reviewing() {
+		return false
+	}
+	r := &a.review
+	if r.pressed {
+		r.pressed = false
+		return true
+	}
+	if inside(r.button, x, y) {
+		if a.reviewReady() && a.nativeCN.four.drag == nil && len(a.nativeCN.contacts) == 0 {
+			r.id, r.pressed, r.epoch, r.contactGen = id, true, a.host.epoch, a.cancelGeneration
+		}
+		return true
+	}
+	if a.nativeCN.four.noBand && inside(a.nativeCN.four.reviewStrip(), x, y) {
+		return true
+	}
+	if len(a.nativeCN.contacts) == 0 && a.nativeCN.four.drag == nil && a.nativeCN.four.grid == nil && len(a.preview.snapshot.State.Candidates) == 0 {
+		for _, k := range a.nativeCN.spec.Keys {
+			if k.Action.Kind == "command" && a.nativeWindowControl(k) && inside(a.nativeKeyBox(k), x, y) {
+				return false
+			}
+		}
+	}
+	return y >= a.nativeCN.four.bandHeight()
+}
+func (a *ui) reviewUp(id uint32, x, y int32) bool {
+	r := a.review
+	if !r.pressed || id != r.id {
+		return false
+	}
+	a.review.pressed = false
+	if !a.hostBusy && inside(r.button, x, y) && r.epoch == a.host.epoch && r.contactGen == a.cancelGeneration && a.reviewReady() && len(a.nativeCN.contacts) == 0 {
+		a.resumeAutoFocus()
+	}
+	a.invalidate()
+	return true
 }

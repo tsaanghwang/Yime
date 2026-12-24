@@ -25,6 +25,7 @@ const enExtras = "‘’“”–—…·•、，。×÷±≈≠≤≥°"
 const previewBand = .5
 
 type fourBoards struct {
+	noBand           bool
 	grid             *candidateGrid
 	stripStamp       previewStamp
 	stripStart       int
@@ -392,12 +393,13 @@ func (a *ui) fourGeometry() (int, int, int) {
 	cols, rows := f.dimensions()
 	w, h := float64(v.workWidth), float64(f.height)
 	u := tk.UnitMM * a.ppm
-	maxX, maxY := w/(cols+.32), h/(rows+.32+previewBand)
+	maxX, maxY := w/(cols+.32), h/(rows+.32+f.bandU())
 	x, y := u, u
 	if f.mode == wide56 {
-		y = math.Min(u, math.Min(maxX, maxY))
+		z := float64(100+v.prefs.delta[0]) / 100
+		y = math.Min(u*z, math.Min(maxX, maxY))
 		x = y
-		if a.o.NativeCNWide && maxX >= u {
+		if a.o.NativeCNWide && maxX >= u*z {
 			x = maxX
 		}
 	} else {
@@ -407,15 +409,30 @@ func (a *ui) fourGeometry() (int, int, int) {
 			x = maxX
 		}
 		if f.enlarged {
-			y = math.Min(math.Min(maxX, maxY), math.Max(y, h*.72/(rows+.32+previewBand)))
+			y = math.Min(math.Min(maxX, maxY), math.Max(y, h*.72/(rows+.32+f.bandU())))
 			x = y
+		}
+		z := float64(100+v.prefs.delta[1]) / 100
+		if f.narrow && !f.enlarged {
+			x = math.Min(maxX, x*z)
+			y = math.Min(maxY, y*z)
+		} else {
+			x = math.Min(math.Min(maxX, maxY), x*z)
+			y = x
 		}
 	}
 	f.unitX, f.unitY = x, y
-	return int(math.Round((cols + .32) * x)), int(math.Round((rows + .32 + previewBand) * y)), 0
+	return int(math.Round((cols + .32) * x)), int(math.Round((rows + .32 + f.bandU()) * y)), 0
 }
 func (f *fourBoards) box(x, y, w, h float64) rect {
 	xx := func(i float64) int32 { return int32(math.Round((i + .16) * f.unitX)) }
-	yy := func(i float64) int32 { return int32(math.Round((i + .16 + previewBand) * f.unitY)) }
+	yy := func(i float64) int32 { return int32(math.Round((i + .16 + f.bandU()) * f.unitY)) }
 	return rect{xx(x), yy(y), xx(x + w), yy(y + h)}
+}
+
+func (f *fourBoards) bandU() float64 {
+	if f.noBand {
+		return 0
+	}
+	return previewBand
 }

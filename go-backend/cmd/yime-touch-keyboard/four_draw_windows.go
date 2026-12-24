@@ -10,11 +10,24 @@ import (
 func (a *ui) drawFour(dc uintptr, r rect) {
 	v, p := a.nativeCN, a.preview
 	f := v.four
+	if !v.prefs.initialized {
+		v.prefs.face = 2
+		v.prefs.cand = 2
+		v.prefs.initialized = true
+	}
 	fonts := &v.fonts
 	unit := min(f.unitX, f.unitY)
-	fonts.ensure(unit)
+	if v.prefs.open {
+		fonts.ensure(unit)
+	} else {
+		fonts.ensure(unit * float64(80+10*v.prefs.face) / 100)
+	}
 	G("SetBkMode").Call(dc, 1)
 	fill(dc, r, nativeBGR(0x101416))
+	if v.prefs.open {
+		a.fourPrefDraw(dc, r)
+		return
+	}
 	shift, _ := v.modifiers()
 	ctrl := v.ctrlActive()
 	// Keep a single-tap modifier lit until the target is released.
@@ -27,48 +40,69 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 	high := v.layer(shift, false) == "topLeft"
 	state := p.snapshot.State
 	grid := a.currentGrid()
-	header := rect{0, 0, r.R, f.bandHeight()}
-	fill(dc, header, nativeBGR(0x1c282b))
-	// Leave the entire band draggable, including status text and board name.
-	dot := max(int32(2), header.B/14)
-	for row := int32(-1); row <= 1; row++ {
-		for col := int32(0); col < 2; col++ {
-			x, y := header.R-header.B*3/5+col*dot*2, (header.B-dot)/2+row*dot*2
-			fill(dc, rect{x, y, x + dot, y + dot}, nativeBGR(0x8fb0ad))
+	if !f.noBand {
+		header := rect{0, 0, r.R, f.bandHeight()}
+		fill(dc, header, nativeBGR(0x1c282b))
+		// Leave the entire band draggable, including status text and board name.
+		dot := max(int32(2), header.B/14)
+		for row := int32(-1); row <= 1; row++ {
+			for col := int32(0); col < 2; col++ {
+				x, y := header.R-header.B*3/5+col*dot*2, (header.B-dot)/2+row*dot*2
+				fill(dc, rect{x, y, x + dot, y + dot}, nativeBGR(0x8fb0ad))
+			}
 		}
-	}
-	tag := header
-	tag.R = int32(3 * f.unitX)
-	name := []string{"中文盘 13", "英文盘 14A"}[f.lang]
-	if f.mode == compact48 {
-		name = "压缩主盘 01"
-	}
-	if f.mode == symbols48 {
-		name = "共用符号盘 05"
-	}
-	nativeDrawCaption(dc, name, tag, 0x8ae6cd, fonts.control, fonts.top)
-	tag.L = tag.R
-	tag.R = header.R - header.B
-	msg := p.editor.displaySpan(max(5, int(float64(tag.R-tag.L)/unit*1.55)))
-	if len(p.editor.text) == 0 && state.RawInput == "" {
-		msg = "在这里试按"
-	}
-	if a.o.InstalledTSF {
-		msg = "已连接当前输入区"
-		if p.fault || a.tsf == nil {
-			msg = "请选择音元拼音（56键触摸盘），并点入正文"
+		tag := header
+		tag.R = int32(3 * f.unitX)
+		name := []string{"中文盘 13", "英文盘 14A"}[f.lang]
+		if f.mode == compact48 {
+			name = "压缩主盘 01"
 		}
+		if f.mode == symbols48 {
+			name = "共用符号盘 05"
+		}
+		nativeDrawCaption(dc, name, tag, 0x8ae6cd, fonts.control, fonts.top)
+		tag.L = tag.R
+		tag.R = header.R - header.B
+		msg := p.editor.displaySpan(max(5, int(float64(tag.R-tag.L)/unit*1.55)))
+		if len(p.editor.text) == 0 && state.RawInput == "" {
+			msg = "在这里试按"
+		}
+		if a.o.InstalledTSF {
+			msg = "已连接当前输入区"
+			if p.fault || a.tsf == nil {
+				msg = "请选择音元拼音（56键触摸盘），并点入正文"
+			}
+		}
+		if state.RawInput != "" {
+			msg += "    " + state.RawInput
+		}
+		if a.touchMessage != "" {
+			msg = a.touchMessage
+		}
+		if a.host != nil && a.host.blocked {
+
+			msg = "待核对 · 检查连接中"
+			btn := rect{header.R - header.B - int32(3.4*f.unitX), 0, header.R - header.B, header.B}
+			a.review.button = btn
+			tag.R = btn.L
+			color := uint32(0x465255)
+			label := "确认并继续"
+			if a.reviewReady() && a.closedOrigin() {
+				msg = "原窗口已关闭"
+				label = "确认旧文档"
+				color = 0xa64510
+			} else if a.reviewReady() {
+				msg = "提交未确认 · 请核对正文"
+				color = 0xa64510
+			} else if a.review.ok {
+				msg = "待核对 · 请回原文档"
+			}
+			fill(dc, btn, nativeBGR(color))
+			nativeDrawCaption(dc, label, btn, 0xffffff, fonts.control, fonts.top)
+
+		}
+		nativeDrawCaption(dc, fourModeNames[a.previewMode()]+" · "+msg, tag, 0xf2f6f8, fonts.center, fonts.control)
 	}
-	if state.RawInput != "" {
-		msg += "    " + state.RawInput
-	}
-	if a.touchMessage != "" {
-		msg = a.touchMessage
-	}
-	if a.host != nil && a.host.blocked {
-		msg = "提交未确认，请核对正文，点齿轮继续"
-	}
-	nativeDrawCaption(dc, msg, tag, 0xf2f6f8, fonts.center, fonts.control)
 	if f.mode != wide56 && state.RawInput == "" {
 		label := []string{"中文", "English"}[f.lang]
 		if high {
@@ -121,6 +155,18 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 				face = 0x3c716d
 			}
 		}
+		if v.prefs.blue {
+			switch face {
+			case 0x23292d:
+				face = 0x1e3554
+			case 0x353b40:
+				face = 0x2d4d73
+			case 0x214e4b:
+				face = 0x215b87
+			case 0x1f3032:
+				face = 0x19344f
+			}
+		}
 		nativeDrawCap(dc, b, face, unit)
 		if ctrl && k.extra.shortcut != "" {
 			nativeDrawCaption(dc, k.extra.shortcut, b, 0xf6f7fa, fonts.center, fonts.control)
@@ -154,8 +200,8 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 					}
 					nativeDrawCaption(dc, s, up, 0xffce77, fonts.top, fonts.top)
 				}
-				nativeDrawCaption(dc, k.Layers["topLeft"].Legend, hi, 0xb2ff59, hl, fonts.top)
-				nativeDrawCaption(dc, k.Layers["bottomLeft"].Legend, lo, ink, ll, fonts.control)
+				a.fourLegend(dc, k.Layers["topLeft"], hi, 0xb2ff59, hl, fonts.top)
+				a.fourLegend(dc, k.Layers["bottomLeft"], lo, ink, ll, fonts.control)
 				if k.extra.home {
 					line := rect{b.L + (b.R-b.L)/3, b.B - max(3, int32(unit*.05)), b.R - (b.R-b.L)/3, b.B - 1}
 					fill(dc, line, nativeBGR(0xcbd4d6))
@@ -172,7 +218,7 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 				if f.mode == symbols48 && f.lang == 0 && strings.Contains(k.Legend, "\n") {
 					ink = 0x9eebdb
 				}
-				nativeDrawCaption(dc, l.Legend, b, ink, font, fonts.top)
+				a.fourLegend(dc, l, b, ink, font, fonts.top)
 			}
 			continue
 		}
@@ -230,7 +276,7 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 		if f.mode != wide56 {
 			size = min(size*2/3, (b.R-b.L-6)/int32(max(1, min(4, utf8.RuneCountInString(c.Text)))))
 		}
-		fonts.drawCandidate(dc, c.Text, b, max(10, size))
+		fonts.drawCandidate(dc, c.Text, b, v.prefs.candPx(max(10, size)))
 	}
 	for _, g := range v.contacts {
 		if h := a.hold; h != nil && h.g == g && h.showDel && g.stamp == p.stamp() {
@@ -249,6 +295,31 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 			nativeDrawCaption(dc, item.Value, b, 0xffffff, fonts.center, fonts.control)
 		}
 	}
+	if f.noBand && a.reviewing() {
+		bar := f.reviewStrip()
+		btn := bar
+		btn.L = bar.R - (bar.R-bar.L)/2
+		bar.R = btn.L
+		a.review.button = btn
+		msg, action, color := "提交未确认 · 请回原文档", "确认并继续", uint32(0x465255)
+		if a.reviewReady() {
+			color = 0xa64510
+			msg = "提交未确认 · 请核对正文"
+			if a.closedOrigin() {
+				msg = "原窗口已关闭"
+				action = "确认旧文档"
+			}
+		}
+		fill(dc, bar, nativeBGR(0x1c282b))
+		fill(dc, btn, nativeBGR(color))
+		nativeDrawCaption(dc, msg, bar, 0xffd9a5, fonts.control, fonts.top)
+		nativeDrawCaption(dc, action, btn, 0xffffff, fonts.control, fonts.top)
+	} else if f.noBand && a.o.InstalledTSF && (p.fault || a.tsf == nil) {
+		// Retiring the diagnostic band never conceals a disconnected state.
+		bar := f.reviewStrip()
+		fill(dc, bar, nativeBGR(0x1c282b))
+		nativeDrawCaption(dc, "未连接 · 请选择音元拼音并点正文", bar, 0xffd9a5, fonts.control, fonts.top)
+	}
 }
 
 // A small keyboard pictogram stays legible even on a half-unit control.
@@ -265,4 +336,11 @@ func drawKeyboardSymbol(dc uintptr, box rect, color uint32) {
 		line(x, 0, x+1, 1)
 	}
 	line(-3, 2, 3, 3)
+}
+
+func (f *fourBoards) reviewStrip() rect {
+	if f.mode == wide56 {
+		return f.candidateStrip()
+	}
+	return f.box(1, 0, 8, 1)
 }

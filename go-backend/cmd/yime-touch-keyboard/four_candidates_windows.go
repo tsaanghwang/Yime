@@ -331,7 +331,7 @@ func (a *ui) drawGrid(dc uintptr, b *candidateGrid) {
 			}
 		}
 		fill(dc, rect{cell.L + 1, cell.T + 1, cell.R - 1, cell.B - 1}, nativeBGR(uint32(face)))
-		fonts.drawCandidate(dc, b.items[i].text, cell, int32(b.rowHeight()*.82))
+		fonts.drawCandidate(dc, b.items[i].text, cell, a.nativeCN.prefs.candPx(int32(b.rowHeight()*.82)))
 	}
 	if b.totalRows() > b.rows {
 		// The track reflects the loaded range. More pages are fetched at the tail.

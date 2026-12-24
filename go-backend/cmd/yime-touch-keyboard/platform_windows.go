@@ -86,6 +86,7 @@ type input struct {
 	Data [32]byte
 }
 type ui struct {
+	review              fourReview
 	tray                *keyboardTray
 	tsf                 frontendSession
 	follow              *focusFollower
@@ -589,6 +590,8 @@ func (a *ui) invalidate() {
 	}
 }
 func (a *ui) cancel() {
+	a.review.pressed = false
+	a.review.button = rect{}
 	a.stopHold()
 	a.penRecontact = penRecontact{}
 	a.traceInput("cancel", 0, 0, 0)
