@@ -47,7 +47,7 @@ type capInfo struct {
 
 // KLE files define only the visible keyboard. Use the verified lab projection
 // for encoding, independently of the historical 88-key prototype.
-func newTrayView(root, layoutID string, shortcuts bool) (*nativeCNView, error) {
+func newTrayView(root, layoutID string, installed bool) (*nativeCNView, error) {
 	raw, err := os.ReadFile(filepath.Join(root, trayProjection))
 	if err != nil {
 		return nil, err
@@ -73,12 +73,14 @@ func newTrayView(root, layoutID string, shortcuts bool) (*nativeCNView, error) {
 	if err != nil {
 		return nil, err
 	}
-	if shortcuts {
+	if installed {
+		f.noBand = true
 		if err := f.enableShortcuts(); err != nil {
 			return nil, err
 		}
 	}
 	v := &nativeCNView{four: f, codes: projection.Codes}
+	v.prefs.installedFour = installed
 	v.selectBoard(wide56, 0)
 	return v, nil
 }

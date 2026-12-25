@@ -433,6 +433,8 @@ func TestFourProtectedGrid(t *testing.T) {
 	for _, mode := range []int{wide56, compact48, symbols48} {
 		a, _ := trayFixture(t, true)
 		longGridFixture(t, a, mode)
+		// Disconnected installed boards reserve this strip for the connection hint.
+		a.tsf = &autoUITestSession{}
 		gridToggle(t, a, 0)
 		b := a.currentGrid()
 		if b == nil {
@@ -668,7 +670,7 @@ func TestFourSplit(t *testing.T) {
 }
 
 func TestFourDeveloper(t *testing.T) {
-	a, _ := trayFixture(t, true)
+	a := nativeCNFixture(t) // Local preview retains its diagnostic band.
 	attachFour(t, a)
 	a.h = 0
 	a.ppm = 8.576
@@ -774,7 +776,7 @@ func TestFourReviewAndSettingsShareProtection(t *testing.T) {
 	*current = origin
 	a.autoFocusChanged()
 	settleAutoUI(t, a, now.Add(4*time.Second), func() bool { return a.reviewReady() })
-	// Open/close through the real gear, then toggle the original developer preference.
+	// The gear still opens local review help without restoring a status band.
 	for _, key := range a.nativeCN.spec.Keys {
 		if key.Action.Value == "settings" {
 			nativeTap(t, a, key.ID)
@@ -787,9 +789,8 @@ func TestFourReviewAndSettingsShareProtection(t *testing.T) {
 	}
 	m.bounds = rect{0, 0, 1200, 640}
 	gridTap(a, m.box(3))
-	gridTap(a, m.box(1))
-	if !a.nativeCN.four.noBand || !a.host.blocked {
-		t.Fatal("hide band cleared protection or did not toggle")
+	if m.page != 2 || m.info != 2 || !a.nativeCN.four.noBand || !a.host.blocked || a.reviewCaption().ready {
+		t.Fatal("review help must stay local and leave the pause intact")
 	}
 	gridTap(a, m.box(0))
 	if m.open || !a.host.blocked {
@@ -802,6 +803,9 @@ func TestFourReviewAndSettingsShareProtection(t *testing.T) {
 	}
 	// Inject terminal evidence for this event only, independent of the probe.
 	a.host.pending.terminal = true
+	if !a.reviewCaption().ready {
+		t.Fatal("missing review after termination on original target")
+	}
 	x, y := gridCenter(bar)
 	a.down(71, x, y)
 	a.move(71, bar.L-2, y)

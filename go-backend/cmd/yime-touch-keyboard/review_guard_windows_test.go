@@ -233,3 +233,34 @@ func TestGuardCrash(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewInstalledFourNoBand(t *testing.T) {
+	a, _ := trayFixture(t, true)
+	attachFour(t, a)
+	v := a.nativeCN
+	if v.prefs.cmd(3) != "reviewHelp" {
+		t.Fatal("installed settings still expose the status band")
+	}
+	a.host.pause(false)
+	a.host.legacyPending = true
+	for _, mode := range [][2]int{{wide56, 0}, {wide56, 1}, {compact48, 0}, {symbols48, 0}} {
+		v.selectBoard(mode[0], mode[1])
+		a.sizeFour(rect{0, 0, 1920, 1080})
+		a.fourGeometry()
+		if v.four.bandHeight() != 0 || !v.four.pullGear(200, 0) || a.reviewCaption().label != "旧记录无法核验" {
+			t.Fatal("installed layout, move gesture or legacy pause missing", mode)
+		}
+		gridTap(a, v.four.reviewLayout().confirm)
+		if a.trayToggleTitle() != "收起键盘（保留暂停）" {
+			t.Fatal("ambiguous pause action")
+		}
+		gridTap(a, v.four.reviewLayout().hide)
+		if a.trayToggleTitle() != "显示核对卡（输入已暂停）" {
+			t.Fatal("missing tray reminder")
+		}
+		a.showKeyboard()
+		if !a.reviewing() || a.reviewCaption().ready || !a.host.legacyPending {
+			t.Fatal("tray return lost pause")
+		}
+	}
+}

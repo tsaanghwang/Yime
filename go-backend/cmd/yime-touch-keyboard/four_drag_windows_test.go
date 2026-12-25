@@ -43,6 +43,7 @@ func TestFourDragStatus(t *testing.T) {
 	attachFour(t, a)
 	defer a.nativeCN.fonts.close()
 	f := a.nativeCN.four
+	f.noBand = false // Explicitly exercise the remaining preview band drag path.
 	a.ppm = 2
 	if !a.resize() {
 		t.Fatal("resize")

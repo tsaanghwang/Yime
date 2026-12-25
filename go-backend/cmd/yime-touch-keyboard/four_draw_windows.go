@@ -276,27 +276,17 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 	if a.reviewing() {
 		c := f.reviewLayout()
 		fill(dc, c.panel, nativeBGR(0x1c282b))
-		nativeDrawCaption(dc, "上次操作结果不明，已暂停输入", c.title, 0xffd9a5, fonts.control, fonts.top)
-		detail := a.host.lastAction + " · 暂停期间不会重发"
-		label, color := "等待终止证据", uint32(0x465255)
-		if a.host.recoveryID == "" && a.host.pending != nil && !a.host.pending.terminal {
-			label = "无可核验编号"
-		}
-		if a.canContinue() {
-			action := a.host.lastAction
-			if id := a.host.recoveryID; len(id) >= 8 {
-				action += " #" + id[:8]
-			}
-			detail = action + " · 已终止，请核对原文档"
-			label, color = "已核对，继续", 0xa64510
-		} else if a.host.pending != nil && a.host.pending.terminal {
-			label = "请回原文档核对"
+		caption := a.reviewCaption()
+		nativeDrawCaption(dc, caption.title, c.title, 0xffd9a5, fonts.control, fonts.top)
+		color := uint32(0x465255)
+		if caption.ready {
+			color = 0xa64510
 		}
 		fill(dc, c.confirm, nativeBGR(color))
 		fill(dc, c.hide, nativeBGR(0x17695f))
-		nativeDrawCaption(dc, detail, c.detail, 0xffffff, fonts.control, fonts.top)
-		nativeDrawCaption(dc, label, c.confirm, 0xffffff, fonts.control, fonts.top)
-		nativeDrawCaption(dc, "暂不处理，收起", c.hide, 0xffffff, fonts.control, fonts.top)
+		nativeDrawCaption(dc, caption.detail, c.detail, 0xffffff, fonts.control, fonts.top)
+		nativeDrawCaption(dc, caption.label, c.confirm, 0xffffff, fonts.control, fonts.top)
+		nativeDrawCaption(dc, "收起并保留暂停", c.hide, 0xffffff, fonts.control, fonts.top)
 	} else if f.noBand && a.o.InstalledTSF && (p.fault || a.tsf == nil) {
 		// Retiring the diagnostic band never conceals a disconnected state.
 		bar := f.reviewStrip()
@@ -307,6 +297,42 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 		}
 		nativeDrawCaption(dc, hint, bar, 0xffd9a5, fonts.control, fonts.top)
 	}
+}
+
+// Presentation only. The press and release paths independently recheck eligibility.
+type reviewCaption struct {
+	title, detail, label string
+	ready                bool
+}
+
+func (a *ui) reviewCaption() reviewCaption {
+	g := a.host
+	action := g.lastAction
+	if action == "" {
+		action = "上次操作"
+	}
+	if len(g.recoveryID) >= 8 {
+		action += " #" + g.recoveryID[:8]
+	}
+	c := reviewCaption{title: "输入已暂停，旧操作不会重发", detail: action, label: "等待终止证据"}
+	switch {
+	case g.legacyPending:
+		c.label = "旧记录无法核验"
+	case a.canContinue():
+		c.detail += " · 已终止，请核对原文档"
+		c.label, c.ready = "已核对，继续", true
+	case g.pending == nil:
+		c.label = "保护记录无法核验"
+	case g.pending.terminal && !g.inFlight:
+		if !a.reviewReady() {
+			c.label = "请回原文档核对"
+		} else {
+			c.label = "正在复核原操作"
+		}
+	case g.recoveryID == "" && !g.inFlight:
+		c.label = "无可核验编号"
+	}
+	return c
 }
 
 // A small keyboard pictogram stays legible even on a half-unit control.

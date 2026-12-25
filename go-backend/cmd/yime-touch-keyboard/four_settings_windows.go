@@ -11,6 +11,7 @@ import (
 // Inside the existing non-activating keyboard window. No host mutation on this page.
 type fourPreferences struct {
 	developer          bool
+	installedFour      bool
 	section            int
 	quiet              bool
 	delta              [2]int
@@ -57,7 +58,10 @@ func (m *fourPreferences) cmd(i int) string {
 		}
 		return []string{"input", "style", "info", "display"}[i-10]
 	}
-	if m.page == 0 && m.developer {
+	if m.page == 0 && m.installedFour && i == 3 {
+		return "reviewHelp"
+	}
+	if m.page == 0 && m.developer && !m.installedFour {
 		return [10]string{"back", "quiet", "exitdev"}[i]
 	}
 	if m.page == 3 {
@@ -218,7 +222,7 @@ func (a *ui) fourPrefDraw(dc uintptr, b rect) {
 			}
 			line(latest, 39)
 			if a.reviewing() {
-				line("输入暂停 · 请核对原文档", 52)
+				line(a.reviewCaption().label, 52)
 			} else {
 				line("上次回执不代表正文结果", 52)
 			}
@@ -228,7 +232,7 @@ func (a *ui) fourPrefDraw(dc uintptr, b rect) {
 			line(fmt.Sprintf("参考长度 %d mm", n), 54)
 			line("尺寸设置 → 物理校准", 66)
 		case 2:
-			tips := [][]string{{"核对与恢复", "检查原应用，旧操作不会重发", "未证实终止时只能收起或退出"}, {"字形与编号", "没有配套字形时保留编号", "只改键帽，编码不变"}, {"尺寸设置", "用直尺量取 100 mm 参考线", "实测修正标尺，缩放只改键盘"}}
+			tips := [][]string{{"核对与恢复", "等待操作终止，再核对原文档", "收起后仍暂停，旧操作不会重发"}, {"字形与编号", "没有配套字形时保留编号", "只改键帽，编码不变"}, {"尺寸设置", "用直尺量取 100 mm 参考线", "实测修正标尺，缩放只改键盘"}}
 			for j, s := range tips[m.tip] {
 				line(s, 38+int32(j)*13)
 			}
@@ -284,7 +288,9 @@ func (a *ui) fourPrefDraw(dc uintptr, b rect) {
 		}
 	}
 
-	if m.page == 0 && m.developer {
+	if m.page == 0 && m.installedFour {
+		names[3] = "核对帮助"
+	} else if m.page == 0 && m.developer {
 		names = []string{"返回键盘", map[bool]string{true: "显示状态栏 · 关", false: "显示状态栏 · 开"}[m.quiet], "返回设置"}
 		active = []bool{false, !m.quiet, false}
 		label("开发者选项", rect{w / 4, h * 39 / 100, w, h * 51 / 100}, accent)
@@ -300,7 +306,7 @@ func (a *ui) fourPrefDraw(dc uintptr, b rect) {
 		}
 		if i == 0 {
 			c = 0x325275
-		} else if !can && m.page != 2 && m.cmd(i) != "quiet" {
+		} else if !can && m.page != 2 && m.cmd(i) != "quiet" && m.cmd(i) != "reviewHelp" {
 			t = muted
 			c = panel
 			if active[i] {
@@ -340,7 +346,7 @@ func (a *ui) fourPrefDown(id uint32, x, y int32) {
 			if k == "" {
 				return
 			}
-			if i != 0 && (i < 10 || i >= 14) && m.page != 2 && !(m.page == 3 && i <= 3) && k != "quiet" && k != "developer" && k != "exitdev" && k != "ref" && k != "measure:cancel" && !a.fourPrefAllowed() {
+			if i != 0 && (i < 10 || i >= 14) && m.page != 2 && !(m.page == 3 && i <= 3) && k != "quiet" && k != "reviewHelp" && k != "developer" && k != "exitdev" && k != "ref" && k != "measure:cancel" && !a.fourPrefAllowed() {
 				return
 			}
 			m.id = id
@@ -397,6 +403,10 @@ func (a *ui) fourPrefUp(id uint32, x, y int32) {
 	if m.page == 3 && i >= 1 && i <= 3 {
 		m.section = i - 1
 		m.note = ""
+		return
+	}
+	if k == "reviewHelp" {
+		m.page, m.info, m.tip, m.ruler = 2, 2, 0, false
 		return
 	}
 	if k == "ref" {

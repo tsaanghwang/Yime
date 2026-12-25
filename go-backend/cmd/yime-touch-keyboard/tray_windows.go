@@ -249,6 +249,19 @@ func (a *ui) trayCommand(id uintptr) {
 	}
 }
 
+func (a *ui) trayToggleTitle() string {
+	if a.reviewing() {
+		if a.autoMinimized {
+			return "显示核对卡（输入已暂停）"
+		}
+		return "收起键盘（保留暂停）"
+	}
+	if a.autoMinimized {
+		return "显示触摸键盘"
+	}
+	return "收起触摸键盘"
+}
+
 func (a *ui) trayMenu() {
 	t := a.tray
 	if t.menu {
@@ -261,13 +274,7 @@ func (a *ui) trayMenu() {
 		return
 	}
 	defer U("DestroyMenu").Call(menu)
-	title := "收起触摸键盘"
-	if a.autoMinimized {
-		title = "显示触摸键盘"
-	}
-	if a.reviewing() {
-		title += "（待核对）"
-	}
+	title := a.trayToggleTitle()
 	U("AppendMenuW").Call(menu, 0, trayToggle, ptr(str(title)))
 	if a.nativeCN != nil && a.nativeCN.four != nil && !a.autoMinimized {
 		U("AppendMenuW").Call(menu, 0, trayDock, ptr(str("停靠到底部中央")))

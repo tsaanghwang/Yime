@@ -11,18 +11,41 @@ function Wait-SetupExit([Diagnostics.Process]$Process){
     if($null -eq $code){throw 'Elevated setup exited without a readable exit code'}
     return [int]$code
 }
-# This gate only inspects existing files. No synthesis of a legacy ticket,
-# reset, deletion, recreation, downgrade, or inferred host completion.
-function Open-DeliveryMigrationGuard([string]$Directory){
+# Every 18u mutation, including installed maintenance and later version suffixes.
+function Test-DeliveryMaintenance([string]$ProductId,[string]$Operation){
+    return ($ProductId -ieq 'yimecore-18u' -and $Operation -in @('Install','Uninstall'))
+}
+# Delivery records are always read-only. During elevated maintenance, reserve
+# the frontend's owner slot even on a clean machine to close the restart race.
+function Open-DeliveryMigrationGuard([string]$Directory,[switch]$ReserveOwner){
     $held=[Collections.Generic.List[IO.FileStream]]::new()
     try{
         $directory=Assert-PlainPath $Directory
+        if($ReserveOwner){
+            $null=[IO.Directory]::CreateDirectory($directory)
+            $directory=Assert-PlainPath $directory
+        }
         foreach($name in @('touch-running.v2','touch-delivery.v1')){
             $file=Assert-PlainPath (Join-Path $directory $name)
+            if($ReserveOwner -and $name -eq 'touch-running.v2' -and -not [IO.File]::Exists($file)){
+                # CreateNew cannot replace a racing or pre-existing marker.
+                $held.Add([IO.FileStream]::new($file,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,
+                    [IO.FileShare]::None,1,[IO.FileOptions]::DeleteOnClose))
+                continue
+            }
             try{
                 $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
-            }catch [IO.DirectoryNotFoundException]{continue}
-            catch [IO.FileNotFoundException]{continue}
+            }catch [IO.DirectoryNotFoundException]{
+                if($ReserveOwner -or (Test-Path -LiteralPath $directory)){throw}
+                continue
+            }
+            catch [IO.FileNotFoundException]{
+                # Some file system providers mask exclusive access as "not found".
+                # Accept absence only if the directory listing independently agrees.
+                if(($ReserveOwner -and $name -eq 'touch-running.v2') -or
+                    [IO.Directory]::GetFileSystemEntries($directory,$name).Length -ne 0){throw}
+                continue
+            }
             catch {throw 'Delivery state is busy or unreadable. Keep the original installation and records.'}
             $held.Add($stream)
             if($name -eq 'touch-running.v2'){continue}
@@ -74,10 +97,11 @@ if($Action -eq 'Check'){Write-Output ('PASS: package files, required binaries an
 $setupShell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if($InitiatingSid -and $InitiatingSid -cne $sid){throw 'Run with the same Windows account that started setup'}
-if($Action -eq 'Install' -and $product.id -eq 'yimecore-18u' -and $package.manifest.version -ceq '0.1.0-18u-test.31'){
+if(Test-DeliveryMaintenance $product.id $Action){
     $stage='read-only delivery migration check'
-    if(-not $env:LOCALAPPDATA){throw 'No local application data path'}
-    $migrationGuard=Open-DeliveryMigrationGuard (Join-Path $env:LOCALAPPDATA 'YimeCore\Delivery')
+    $local=[Environment]::GetFolderPath('LocalApplicationData')
+    if(-not $local -or $env:LOCALAPPDATA -ine $local){throw 'Cannot verify local application data path'}
+    $migrationGuard=Open-DeliveryMigrationGuard (Join-Path $local 'YimeCore\Delivery') -ReserveOwner:$administrator
     if(-not $administrator){
         # The same-account elevated process must acquire and re-check for itself.
         foreach($fileHandle in $migrationGuard.Handles){$fileHandle.Dispose()}
@@ -226,6 +250,7 @@ $stage='stop selected product background programs'
     foreach($p in Get-Process){
         try{$path=$p.Path}catch{continue}
         if($path -and $path.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)){
+            if($product.id -eq 'yimecore-18u'){throw 'Exit the installed 18u processes normally before maintenance'}
             $null=$p.Handle
             $record=Get-CimInstance Win32_Process -Filter ('ProcessId = '+$p.Id)
             $owner=Invoke-CimMethod -InputObject $record -MethodName GetOwnerSid
