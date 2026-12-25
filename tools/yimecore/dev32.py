@@ -22,6 +22,9 @@ from touch_keyboard_build_environment import build_environment
 from touch_keyboard_resources import digest, verify
 
 BASE = '7ab355f4d67f755000932156dcd3b5baf88c526f'
+# Pin this exact UI and maintenance delta. Never accept arbitrary changes to
+# delivery, host, installer or even UI code based on the filename alone.
+UI_BASE = 'c7aa6ba2a0865d84446048aa2a61f48685a9fe58'
 VERSION = '0.1.0-18u-test.32-dev'
 OUT = ROOT / '.generated/test32'
 DATA = ROOT / '.generated/touch-keyboard-resources'
@@ -63,17 +66,20 @@ def check_changes(paths):
     for name in paths:
         if re.fullmatch(r'tools/yimecore/(dev32[^/]*|test_dev32[^/]*)\.(py|ps1|md)', name):
             continue
-        if re.fullmatch(r'go-backend/cmd/yime-touch-keyboard/(delivery|review_guard_windows|'
-                        r'tray(_activation|_follow)?_windows|auto_focus_windows|four_windows|'
-                        r'[a-z0-9_]+_test)\.go', name):
+        if re.fullmatch(r'go-backend/cmd/yime-touch-keyboard/[a-z0-9_]+_test\.go', name):
             continue
         raise ValueError('Outside reviewed frontend-only scope; fresh native/protocol review required: ' + name)
+
+
+def check_scope(head):
+    git('merge-base', '--is-ancestor', UI_BASE, head)
+    check_changes(git('diff', '--no-renames', '--name-only', UI_BASE, head).splitlines())
 
 
 def native_inputs(tmp, head):
     # Only immutable inputs from the reviewed release. Never use the installed
     # DLL, another checkout's intermediate outputs, or a mutable compiler cache.
-    check_changes(git('diff', '--no-renames', '--name-only', BASE, head).splitlines())
+    check_scope(head)
     native = tmp / 'pinned'
     native.mkdir()
     with R4.open('rb') as stream:
@@ -97,14 +103,18 @@ def compile_all(tmp, head):
                GOCACHE=str(OUT / 'go-cache'), GOPROXY='off', PYTHONUTF8='1', YIME_TEST_LIVE_TRAY='0')
     release = native_inputs(tmp, head)
     go = ROOT / 'go-backend'
-    print('Go TSF, tray and recovery tests', flush=True)
+    print('Synthetic migration fixtures + Go TSF, tray and recovery tests', flush=True)
+    require('PASS read-only migration' in run([sys.executable, 'tools/powershell/run_checked.py',
+            '--edition', 'ps5', '--script', 'installer/simple/tests/Test-31DeliveryMigration.ps1']),
+            'Missing installer guard test marker')
     tests = run(['go', 'test', '-json', '-count=1', '-run',
-                 '^Test(Tray|Candidate31|Guard|RunGuard|Review|Delivery|NoNested|AutoFocus|FourReviewedBoards|'
+                 '^Test(Tray|Candidate31|Guard|RunGuard|Review|Delivery|NoNested|AutoFocus|Four|'
                  'LostEdit|V2|HostKey|Status|TransportLoss|CommitRequires|IdentityAndReply|WholeBoard|EditPreDispatch)',
                  './internal/tsffrontend', './cmd/yime-touch-keyboard'], env, go)
     events = [json.loads(line) for line in tests.splitlines()]
     passed = {e['Test'] for e in events if e.get('Test') and e['Action'] == 'pass'}
-    require({'TestTrayQuickHideBeforeFirstVisit', 'TestTrayFocusDoesNotExpireManualHide',
+    require({'TestReviewInstalledFourNoBand', 'TestFourReviewAndSettingsShareProtection',
+             'TestTrayQuickHideBeforeFirstVisit', 'TestTrayFocusDoesNotExpireManualHide',
              'TestGuardCrash', 'TestCandidate31RestartAndReview', 'TestWholeBoardPreDispatchProof',
              'TestLostEditReceiptCannotBeRecoveredByStatus'} <= passed, 'Missing regression coverage')
     skipped = [e['Test'] for e in events if e.get('Test') and e['Action'] == 'skip']
@@ -127,10 +137,13 @@ def compile_all(tmp, head):
             and info.get('popupMap') == desktop.TRAY_LAYOUTS[4], 'Four-board identity mismatch')
     for layout in desktop.TRAY_LAYOUTS:
         require(digest(front / layout) == digest(ROOT / layout), 'Layout mismatch')
-    return release, front, dict(goPassed=len(passed), skipped=skipped, nativeMemory='not-run')
+    return release, front, dict(goPassed=len(passed), skipped=skipped, nativeMemory='not-run', migrationPS5='pass')
 
 
 def check_inventory(product, simple, files):
+    for manifest in (product, simple):
+        require(all(set(r) == {'path', 'bytes', 'sha256'} and type(r['bytes']) is int
+                    for r in manifest['files']), 'Invalid manifest rows')
     rows = product['files']
     expected = {'payload/' + r['path']: {'bytes': r['bytes'], 'sha256': r['sha256']} for r in rows}
     require(len(rows) == len(expected) == 43, 'Product count or duplicate')
@@ -170,21 +183,137 @@ def make_tar(tmp, head, release, front):
             row.size = files[name]['bytes']
             with (provenance if name == provenance.name else stage / name).open('rb') as stream:
                 out.addfile(row, stream)
-    with tarfile.open(tar, 'r:') as archive:
-        require(archive.getnames() == sorted(files), 'Archive inventory')
-        for member in archive:
-            record = files[member.name]
-            with archive.extractfile(member) as stream:
-                require(member.isfile() and member.size == record['bytes'] and
-                        hashlib.file_digest(stream, 'sha256').hexdigest() == record['sha256'], 'Archive mismatch')
     return tar, files
 
 
-def read_disc(iso, expected):
+GO_FILES = {'payload/bin/Yime18uInstalledRuntime.exe': 'yimecore-trial-runtime',
+            'payload/bin/YimeBroker18u.exe': 'yimebroker-18u',
+            'payload/frontend/YimeTouchKeyboard.exe': 'yime-touch-keyboard'}
+DESCRIPTOR = 'payload/installed-18u-product.json'
+FRONT = 'payload/frontend/manifest.json'
+RESOURCES = 'payload/frontend/resources.json'
+SIMPLE = 'product-package.json'
+
+
+def inspect_go(path, head, command):
+    env = build_environment('amd64')
+    env.update(GOPROXY='off', GOCACHE=str(OUT / 'go-cache'))
+    info = json.loads(run(['go', 'version', '-m', '-json', path], env, timeout=30))
+    settings = {e['Key']: e['Value'] for e in info['Settings']}
+    required = {'vcs.revision': head, 'vcs.modified': 'false', 'GOARCH': 'amd64',
+                'GOOS': 'windows', 'CGO_ENABLED': '0', '-trimpath': 'true'}
+    require(info['Path'] == 'github.com/tsaanghwang/Yime/go-backend/cmd/' + command
+            and required.items() <= settings.items() and len(settings) == len(info['Settings']),
+            'Wrong embedded Go provenance: ' + command)
+
+
+def check_origins(origins, head):
+    require(origins == dict(nativeCommit=BASE, nativeArchiveSHA256=R4_SHA, goCommit=head,
+                            version=VERSION), 'Wrong internal origins or old ISO')
+
+
+def audit_tar(tar, tmp, head, receipt):
+    # Exact filenames come from the independently pinned R4 inventory, never
+    # from an archive path supplied to an extraction primitive.
+    with R4.open('rb') as source:
+        require(hashlib.file_digest(source, 'sha256').hexdigest() == R4_SHA, 'R4 archive changed')
+        source.seek(0)
+        with zipfile.ZipFile(source) as z:
+            locked = json.loads(z.read('package-evidence.json'))['files']
+            reference = json.loads(z.read(DESCRIPTOR))
+            reference_front = json.loads(z.read(FRONT))
+            reference_resources = json.loads(z.read(RESOURCES))
+    names = {k for k in locked if k.startswith('payload/')} | {SIMPLE, 'origins.json'}
+    require(len(names) == 46, 'Wrong reference inventory')
+    docs = {'payload/frontend/' + s for s in ('README.txt', 'USER_GUIDE.zh-CN.md')}
+    dll = 'payload/x64/YimeTextService18u.dll'
+    copies = set(GO_FILES) | {dll, DESCRIPTOR, FRONT, RESOURCES, SIMPLE, 'origins.json'}
+    files = {}
+    # make_tar writes canonical USTAR: reject duplicate, extra, linked, aliased,
+    # reordered, extended and trailing entries, including a second archive.
+    with tar.open('rb') as stream:
+        for name in sorted(names):
+            header = stream.read(512)
+            row = tarfile.TarInfo.frombuf(header, 'utf-8', 'strict')
+            expected = tarfile.TarInfo(name)
+            expected.size = row.size
+            require(0 <= row.size <= 300 * 1024 * 1024 and
+                    header == expected.tobuf(tarfile.USTAR_FORMAT), 'Noncanonical TAR member: ' + name)
+            raw = stream.read(row.size)
+            pad = -row.size % 512
+            require(len(raw) == row.size and stream.read(pad) == bytes(pad), 'Truncated member')
+            record = dict(bytes=row.size, sha256=hashlib.sha256(raw).hexdigest())
+            if name in copies:
+                (tmp / Path(name).name).write_bytes(raw)
+            if name == 'origins.json':
+                check_origins(assembly.load_json(tmp / name), head)
+            if name in docs:
+                require(record == assembly.digest(ROOT / 'prototypes/touch-terminal/desktop/INSTALLED_FOUR.zh-CN.md'),
+                        'Wrong four-board guide')
+            elif name not in GO_FILES and name not in (DESCRIPTOR, FRONT, RESOURCES, SIMPLE, 'origins.json'):
+                require(record == locked[name], 'Foreign native or resource file: ' + name)
+            files[name] = record
+            del raw
+        tail = 1024 + (-(stream.tell() + 1024) % tarfile.RECORDSIZE)
+        require(stream.read(tail + 1) == bytes(tail), 'Unexpected TAR trailer')
+    files.pop('origins.json')
+    product = assembly.load_json(tmp / Path(DESCRIPTOR).name)
+    reference.update(sourceCommit=head, files=product['files'])
+    require(product == reference, 'Wrong product identity or source commit')
+    check_inventory(product, assembly.load_json(tmp / SIMPLE), files)
+    require(files[SIMPLE] == receipt['manifest'] and files[DESCRIPTOR] == receipt['descriptor'],
+            'Receipt disagrees with optical manifests')
+    front = assembly.load_json(tmp / 'manifest.json')
+    reference_resources.update(sourceCommit=head, files={
+        k.removeprefix('payload/frontend/'): r['sha256'] for k, r in files.items()
+        if k.startswith('payload/frontend/') and k not in (FRONT, RESOURCES) and k not in GO_FILES})
+    resource_hash = files[RESOURCES]['sha256']
+    require(assembly.load_json(tmp / 'resources.json') == reference_resources
+            and resource_hash.encode('ascii') in (tmp / 'YimeTouchKeyboard.exe').read_bytes(),
+            'Incorrect resources or missing executable binding')
+    reference_front.update(sourceCommit=head, goVersion=front['goVersion'], portableResourcesSHA256=resource_hash,
+                           files={k.removeprefix('payload/frontend/'): r['sha256'] for k, r in files.items()
+                                  if k.startswith('payload/frontend/') and k != FRONT})
+    require(front == reference_front and front['sourceChanges'] is False
+            and front['externalInput'] is True and front['sendInputFallback'] is False,
+            'Wrong installed four-board identity or files')
+    assembly.frontend_protocol(front, tmp / 'YimeTouchKeyboard.exe', tmp / Path(dll).name)
+    for name, command in GO_FILES.items():
+        path = tmp / Path(name).name
+        assembly.check_pe(path)
+        inspect_go(path, head, command)
+
+
+def read_disc(iso, head, receipt):
     require(run([TAR, '-tf', iso]).splitlines() == ['.', 'TEST32.TAR'], 'Unexpected optical media')
-    with subprocess.Popen([TAR, '-xOf', iso, 'TEST32.TAR'], stdout=subprocess.PIPE) as p:
-        actual = hashlib.file_digest(p.stdout, 'sha256').hexdigest()
-        require(p.wait(timeout=60) == 0 and actual == expected, 'Optical readback mismatch')
+    with tempfile.TemporaryDirectory(dir=OUT) as folder:
+        tmp = Path(folder)
+        tar = tmp / 'TEST32.TAR'
+        with tar.open('xb') as stream:
+            subprocess.run([TAR, '-xOf', iso, 'TEST32.TAR'], stdout=stream, check=True, timeout=90)
+        require(digest(tar) == receipt['tarSHA256'], 'Optical readback mismatch')
+        audit_tar(tar, tmp, head, receipt)
+
+
+def media_dir(pin):
+    require(re.fullmatch('[0-9a-f]{64}', pin), 'Invalid media pin')
+    path = OUT / 'media' / pin
+    for p in (path.parent, path, path / 'receipt.json', path / 'test32.iso'):
+        require(not p.is_symlink() and not p.is_junction(), 'Linked media path')
+    return path
+
+
+def publish(tmp, receipt):
+    # Never replace a path that Hyper-V might still have mounted.
+    target = media_dir(receipt['isoSHA256'])
+    target.parent.mkdir(exist_ok=True)
+    staging = tmp / 'publish'
+    staging.mkdir()
+    (tmp / 'test32.iso').rename(staging / 'test32.iso')
+    (staging / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
+    require(not target.exists(), 'Media already published; no replacement permitted')
+    staging.rename(target)
+    print(target)
 
 
 def build(tmp, head):
@@ -199,30 +328,36 @@ def build(tmp, head):
                    isoSHA256=digest(iso), tarSHA256=digest(tar), tests=tests,
                    manifest=files['product-package.json'], descriptor=files['payload/installed-18u-product.json'],
                    publisherTrust='not-established', installed=False, registered=False)
-    read_disc(iso, receipt['tarSHA256'])
+    read_disc(iso, head, receipt)
     require(clean_head() == head, 'Source changed during build')
-    (tmp / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
-    # A failed second replace leaves an unusable pair, rejected by verify/attach.
-    iso.replace(OUT / iso.name)
-    (tmp / 'receipt.json').replace(OUT / 'receipt.json')
+    publish(tmp, receipt)
     return receipt
 
 
 def verify_media(head, pin):
-    receipt = assembly.load_json(OUT / 'receipt.json')
+    folder = media_dir(pin)
+    receipt = assembly.load_json(folder / 'receipt.json')
     require(receipt['schema'] == 'yime-dev32-data-v1' and receipt['sourceCommit'] == head
             and receipt['version'] == VERSION, 'Stale media')
-    iso = OUT / 'test32.iso'
+    iso = folder / 'test32.iso'
     require(digest(iso) == receipt['isoSHA256'] == pin, 'ISO does not match the independent pin')
-    read_disc(iso, receipt['tarSHA256'])
+    require(receipt['nativeCommit'] == BASE and receipt['nativeArchiveSHA256'] == R4_SHA
+            and receipt['installed'] is False and receipt['registered'] is False, 'Invalid receipt')
+    check_scope(head)
+    read_disc(iso, head, receipt)
+    require(clean_head() == head and digest(iso) == pin, 'Source or media changed during verification')
     return receipt
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['build', 'verify', 'attach'])
+    parser.add_argument('action', choices=['build', 'verify', 'preflight', 'attach'])
     parser.add_argument('--sha256', help='independently recorded ISO SHA-256 for verify or attach')
+    parser.add_argument('--expect-commit', help='additional full commit pin for the mount-time check')
     args = parser.parse_args()
+    if args.action == 'preflight':
+        print(ps(HERE / 'dev32-dvd.ps1'))
+        return
     if args.action != 'build' and not re.fullmatch('[0-9a-fA-F]{64}', args.sha256 or ''):
         parser.error('verify and attach require --sha256')
     require(not any(os.getenv(k) for k in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')), 'Foreign Git selection')
@@ -230,6 +365,17 @@ def main():
     for path in [ROOT / '.generated', DATA, OUT, OUT / 'go-cache', OUT / 'build.lock',
                  OUT / 'test32.iso', OUT / 'receipt.json']:
         require(not path.is_symlink() and not path.is_junction(), 'Linked work path')
+    if args.action == 'attach':
+        head, pin = clean_head(), args.sha256.lower()
+        verify_media(head, pin)
+        print(ps(HERE / 'dev32-dvd.ps1'))
+        require(sys.stdin.isatty(), 'Interactive guest checks required before attachment')
+        answer = input('仅在本次来宾检查全部通过后输入光盘哈希前 12 位。'
+                       '确认基本会话、无共享盘和剪贴板重定向、仅使用 C:\\YimeTest32 下两份本地合成样本，'
+                       '且没有打开个人文档。否则直接回车停止。\n')
+        require(answer == pin[:12], 'Guest isolation not confirmed')
+        print(ps(HERE / 'dev32-dvd.ps1', Action='Attach', Sha256=pin, Commit=head, GuestCheck=answer))
+        return
     OUT.mkdir(parents=True, exist_ok=True)
     with (OUT / 'build.lock').open('a+b') as lock:
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
@@ -238,11 +384,13 @@ def main():
             with tempfile.TemporaryDirectory(dir=OUT) as tmp:
                 receipt = build(Path(tmp), head)
         else:
+            require(not args.expect_commit or args.expect_commit == head, 'Commit changed before attachment')
             receipt = verify_media(head, args.sha256.lower())
-            if args.action == 'attach':
-                print(ps(HERE / 'dev32-dvd.ps1', Sha256=args.sha256.lower(), Commit=head))
         print(json.dumps(receipt, indent=2))
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        raise SystemExit('STOP: ' + str(error)) from None
