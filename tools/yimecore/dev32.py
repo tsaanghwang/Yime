@@ -320,6 +320,9 @@ def publish(tmp, receipt):
 
 def build(tmp, head):
     verify(DATA)
+    require(digest(ROOT / 'internal_data/yime_syllable_decomposition.tsv') ==
+            'ad4beb24cef782e0d4b8ce5767b45bfdb7e76ec7ea0456f3605405cc897f3f94',
+            'Use the checked-in LF bytes for yime_syllable_decomposition.tsv (see dev32.zh-CN.md)')
     release, front, tests = compile_all(tmp, head)
     print('Verify 43 product + 44 installation records, omit Setup, read back ISO', flush=True)
     tar, files = make_tar(tmp, head, release, front)

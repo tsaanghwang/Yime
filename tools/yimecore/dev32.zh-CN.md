@@ -9,6 +9,7 @@ python -X utf8 tools/yimecore/dev32.py build
 
 - 需要带独立 .git 目录的干净提交，继承 R4，系统有 Python 3.12+、支持 go version -m -json 的 Go（本机 1.26.4）、Git、PowerShell 7、Windows tar 和 IMAPI。主机当前检出通过 Git alternates 读取本地历史对象，请保留原仓库。Go 使用独立缓存和已有模块，构建时禁用模块下载。
 - 保留上级 test31-R4 目录的原 ZIP，完整 SHA-256 为 `0a8a808780951545c3f77ba5ce7da42a20684e8d0c6705ac1040eec62f299ff6`。初次准备的四个词典资源来自该包的 payload/data，放在本检出 .generated/touch-keyboard-resources。构建时重新核对资源锁。
+- 独立检出时使用 Git 的 `-c core.autocrlf=false`，保留 `internal_data/yime_syllable_decomposition.tsv` 的 LF 原始字节。该表的 Git 对象和固定 R4 包内两份表完全一致。工作区自动转为 CRLF 时，即使 Git 显示干净也须停止构建，不得放宽资源哈希校验。
 - 仅复用该固定包的三个原生 PE。涉及 TSF、IPC、宿主、资源、安装器或范围以外的改动会停止。原生重编译及其内存回归须单独完成，不能放宽白名单代替。安装版四盘、Runtime、Broker 都从当前提交构建。独立清单由原组装和 Build-Package 流程产生，Setup 不运行、不写入光盘。
 - 每次发布到独立的 .generated/test32/media/<ISO哈希>/ 目录，包含 test32.iso 和 receipt.json。绝不替换已存在的介质，旧版固定路径的文件也保留。每份约 484 MiB，应在确认已弹出、不再需要且另获授权后再清理。失败后勿用历史回执冒充新结果。每次构建都单独记下终端输出的提交、ISO 和 TAR 哈希。光盘生成时间会影响 ISO 哈希。校验值只能证明字节一致，未经发布者签名认证。
 
