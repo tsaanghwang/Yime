@@ -180,7 +180,7 @@ def build(repo, native, go, data, work, signature_file, source_commit, runner=su
         readme = readme.replace('核对正文后点“核对后继续”','等待对应操作的终止证据，再核对原文档并点“已核对，继续”，复核通过后')
         readme = readme.replace('选择专用18u输入法并在宿主正文放置光标后','盘面隐藏时，在正文放置光标并单击绿色音元托盘图标后')
         readme = readme.replace('本轮不建立新的备份/恢复系统。后续回退沿用旧包重装，保留用户数据；','未结算时禁止卸载、降级或使用旧版绕过交付保护。')
-        readme = 'test.31 R3 x64 开发候选包，待审核，未做真机验收。\n按键消息返回不作为终止证据。单击绿色音元图标可直接收起未连接的盘面。仅盘面隐藏时单击图标才请求桌面会话激活，重新验证当前正文，不更改系统默认输入法。\ntest.30 无编号未结算记录无法安全迁移，请保留旧安装及记录。隔离验收方案见下文。\n\n' + readme
+        readme = 'test.31 R4 x64 开发候选包，待审核，未做真机验收。\n按键消息返回不作为终止证据。单击绿色音元图标可直接收起未连接的盘面。仅盘面隐藏时单击图标才请求桌面会话激活，重新验证当前正文，不更改系统默认输入法。\ntest.30 无编号未结算记录无法安全迁移，请保留旧安装及记录。隔离验收方案见下文。\n\n' + readme
         readme += '\n' + (Path(frontend) / 'USER_GUIDE.zh-CN.md').read_text(encoding='utf-8')
     (package / 'README.zh-CN.md').write_text(readme, encoding='utf-8')
     files = inventory(package)

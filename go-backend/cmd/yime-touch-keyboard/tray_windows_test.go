@@ -228,6 +228,58 @@ func TestTrayProfileTransitions(t *testing.T) {
 	}
 }
 
+func TestTrayQuickHideBeforeFirstVisit(t *testing.T) {
+	a, _ := trayFixture(t, true)
+	calls := 0
+	a.tray.activate = func() error { calls++; return nil }
+	a.closeKeyboard()
+	click := func() { windowProc(a.h, wmTray, 0, trayIconID<<16|0x400) }
+	click()
+	assertTrayVisibility(t, a, trayVisible)
+	click()
+	assertTrayVisibility(t, a, trayUserHidden)
+
+	now := time.Now()
+	// The endpoint has not appeared yet. Even a long series of known
+	// negative polls cannot end a visit we have never observed.
+	for i := 0; i <= 20; i++ {
+		a.followTrayProfile(now.Add(time.Duration(i)*100*time.Millisecond), trayActivation{}, true)
+	}
+	first := trayActivation{1, 7, 3, 4}
+	a.followTrayProfile(now.Add(3*time.Second), first, true)
+	assertTrayVisibility(t, a, trayUserHidden)
+	if !a.tray.following || a.tray.lastActive != first || !a.tray.awaySince.IsZero() {
+		t.Fatal("late activation was not tracked as the hidden visit")
+	}
+	a.followTrayProfile(now.Add(4*time.Second), trayActivation{2, 8, 5, 6}, true)
+	assertTrayVisibility(t, a, trayVisible)
+	if calls != 1 || a.tsf != nil || a.host.target.Window != 0 {
+		t.Fatal("display hint activated or bound a host")
+	}
+}
+
+func TestTrayFocusDoesNotExpireManualHide(t *testing.T) {
+	a, _ := trayFixture(t, true)
+	now := time.Now()
+	first := trayActivation{1, 7, 3, 4}
+	a.followTrayProfile(now, first, true)
+	a.closeKeyboard()
+	a.followTrayProfile(now, trayActivation{}, true)
+	// Read only the shell window identity, never send it any messages.
+	// A missing shell is also an inconclusive foreground.
+	shell, _, _ := U("FindWindowW").Call(ptr(str("Shell_TrayWnd")), 0)
+	a.host.current = func() hostTarget { return hostTarget{shell, shell, 3, 4} }
+	a.pollTray(now.Add(time.Second))
+	a.pollTray(now.Add(2 * time.Second))
+	if !a.tray.awaySince.IsZero() {
+		t.Fatal("tray focus counted as a switch away")
+	}
+	a.followTrayProfile(now.Add(3*time.Second), first, true)
+	assertTrayVisibility(t, a, trayUserHidden)
+	a.followTrayProfile(now.Add(4*time.Second), trayActivation{2, 8, 5, 6}, true)
+	assertTrayVisibility(t, a, trayVisible)
+}
+
 func TestTrayManualHideExpiresOnReactivation(t *testing.T) {
 	a, _ := trayFixture(t, false)
 	now := time.Now()

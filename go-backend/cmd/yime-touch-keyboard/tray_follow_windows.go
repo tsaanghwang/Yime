@@ -74,6 +74,11 @@ func (a *ui) followTrayProfile(now time.Time, current trayActivation, known bool
 	// A close suppresses only this visit. Keep polling while hidden. After a
 	// sustained switch away, even a reused endpoint can display the keyboard.
 	if t.visibility == trayUserHidden {
+		// No visit can have ended before the first positive hint after show.
+		if !t.following {
+			t.awaySince = time.Time{}
+			return
+		}
 		if t.awaySince.IsZero() {
 			t.awaySince = now
 		} else if now.Sub(t.awaySince) >= 500*time.Millisecond {
@@ -125,6 +130,12 @@ func (a *ui) pollTray(now time.Time) {
 		return
 	}
 	target := a.host.current()
+	// Explorer can hold focus after the click. Its lack of an endpoint
+	// says nothing about whether the user left the hidden editor.
+	if t.visibility == trayUserHidden && (traySurface(target.Window) || traySurface(target.Focus)) {
+		a.followTrayProfile(now, trayActivation{}, false)
+		return
+	}
 	activation, known := trayProfileHint(target)
 	a.followTrayProfile(now, activation, known && target == a.host.current())
 }
