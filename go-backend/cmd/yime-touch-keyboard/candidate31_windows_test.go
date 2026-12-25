@@ -27,15 +27,88 @@ func TestTrayExplicitActivationOnly(t *testing.T) {
 	}
 	a.tray.activate = func() error { calls++; return nil }
 	a.trayCallback(0, trayIconID<<16|0x400)
+	assertTrayVisibility(t, a, trayUserHidden)
+	if calls != 1 {
+		t.Fatal("hiding after activation failure retried activation")
+	}
+	a.trayCallback(0, trayIconID<<16|0x400)
 	if calls != 2 || a.tray.activationFailed || a.tsf != nil || a.autoMinimized {
 		t.Fatal("click did not enable disconnected tray")
 	}
 	a.host.pause(false)
 	event := a.host.pending
-	a.closeKeyboard()
+	a.trayCallback(0, trayIconID<<16|0x400)
+	assertTrayVisibility(t, a, trayUserHidden)
+	if calls != 2 || !a.host.blocked || a.host.pending != event {
+		t.Fatal("hide disturbed pending operation")
+	}
 	a.trayCallback(0, trayIconID<<16|0x400)
 	if calls != 3 || !a.host.blocked || a.host.pending != event || a.host.acknowledge(event) {
 		t.Fatal("activation released review")
+	}
+}
+
+func TestTrayDisconnectedHideAndRepeat(t *testing.T) {
+	for _, v4 := range []bool{true, false} {
+		name := "legacy"
+		if v4 {
+			name = "v4"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, _ := trayFixture(t, true)
+			a.loseHostFocus("disconnected")
+			a.tray.version4 = v4
+			calls := 0
+			a.tray.activate = func() error { calls++; return nil }
+			click := func(id uintptr) {
+				if v4 {
+					// Explorer may report raw mouse events as well as NIN_SELECT.
+					for _, event := range []uintptr{0x201, 0x202, 0x203, 0x400} {
+						windowProc(a.h, wmTray, 0, id<<16|event)
+					}
+				} else {
+					windowProc(a.h, wmTray, id, 0x202)
+				}
+			}
+			assertTrayVisibility(t, a, trayVisible)
+			for i := 0; i < 3; i++ {
+				click(trayIconID + 1)
+				assertTrayVisibility(t, a, trayVisible)
+				click(trayIconID)
+				assertTrayVisibility(t, a, trayUserHidden)
+				click(trayIconID + 1)
+				// A late profile hint after a rapid hide must not undo the click.
+				a.followTrayProfile(time.Now(), trayActivation{1, 7, 3, 4}, true)
+				assertTrayVisibility(t, a, trayUserHidden)
+				if calls != i || a.tsf != nil || a.autoFocusAllowed() {
+					t.Fatal("disconnected hide attempted to activate or bind")
+				}
+				click(trayIconID)
+				assertTrayVisibility(t, a, trayVisible)
+				if calls != i+1 || a.tsf != nil || a.host.target.Window != 0 {
+					t.Fatal("show must request activation once and wait for a fresh binding")
+				}
+			}
+		})
+	}
+}
+
+func TestTrayHideDuringActivation(t *testing.T) {
+	a, _ := trayFixture(t, true)
+	a.closeKeyboard()
+	a.host.pause(false)
+	event := a.host.pending
+	calls := 0
+	a.tray.activate = func() error {
+		calls++
+		// The COM activation can pump a second selection before it returns.
+		windowProc(a.h, wmTray, 0, trayIconID<<16|0x400)
+		return nil
+	}
+	windowProc(a.h, wmTray, 0, trayIconID<<16|0x400)
+	assertTrayVisibility(t, a, trayUserHidden)
+	if calls != 1 || a.hostBusy || !a.host.blocked || a.host.pending != event || a.tsf != nil {
+		t.Fatal("rapid hide reactivated, rebound or lost protection")
 	}
 }
 
@@ -75,7 +148,8 @@ func TestCandidate31TrayUsesFreshTarget(t *testing.T) {
 		t.Fatal("wrong original target")
 	}
 	calls := 0
-	a.tray = &keyboardTray{registered: true, version4: true, activate: func() error {
+	a.autoMinimized = true
+	a.tray = &keyboardTray{visibility: trayUserHidden, registered: true, version4: true, activate: func() error {
 		calls++
 		*cur = dst
 		return nil

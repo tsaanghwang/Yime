@@ -31,11 +31,17 @@ func traySurface(h uintptr) bool {
 // focus polling, hotkeys and status checks must never switch input methods.
 func (a *ui) onTraySelect() {
 	t := a.tray
-	if t.activate == nil || !a.o.InstalledTSF || a.follow == nil || a.host == nil || a.hostBusy || t.preview56 ||
-		(!a.autoMinimized && (a.host.blocked || (a.tsf != nil && a.host.valid(a.host.ticket())))) {
-		if !a.hostBusy {
-			a.trayCommand(trayToggle)
-		}
+	// Visibility belongs to this window. A missing or failed TSF session
+	// must never turn a hide into another activation request.
+	if t.visibility == trayVisible && !a.autoMinimized {
+		a.hideKeyboard(trayUserHidden)
+		return
+	}
+	if a.hostBusy {
+		return
+	}
+	if t.activate == nil || !a.o.InstalledTSF || a.follow == nil || a.host == nil || t.preview56 {
+		a.showKeyboard()
 		return
 	}
 	a.hostBusy = true

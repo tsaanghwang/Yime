@@ -118,7 +118,7 @@ func keyboardIcon() uintptr {
 func (t *keyboardTray) data(h uintptr) trayIconData {
 	d := trayIconData{Window: h, ID: trayIconID, Flags: 1 | 2 | 4 | 0x80, Callback: wmTray, Icon: t.icon} // MESSAGE | ICON | TIP | SHOWTIP
 	d.Size = uint32(unsafe.Sizeof(d))
-	tip := "音元拼音 · 单击启用或收起，右键退出"
+	tip := "音元拼音 · 单击收起或启用音元，右键退出"
 	if t.preview56 {
 		tip = "音元拼音（56键触摸盘） · 本地试按（单击显示或收起，右键退出）"
 	}

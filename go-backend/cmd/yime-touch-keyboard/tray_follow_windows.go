@@ -61,7 +61,9 @@ func (a *ui) followTrayProfile(now time.Time, current trayActivation, known bool
 		return
 	}
 	if current.endpoint != 0 {
-		if t.visibility == trayProfileHidden || t.visibility == trayUserHidden && current != t.lastActive {
+		// A quick manual hide can beat the first profile poll after show.
+		// Learn that visit without reopening; only a later change may show it.
+		if t.visibility == trayProfileHidden || t.visibility == trayUserHidden && t.following && current != t.lastActive {
 			a.showKeyboard()
 		}
 		t.lastActive = current

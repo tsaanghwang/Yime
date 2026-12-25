@@ -301,7 +301,7 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 		// Retiring the diagnostic band never conceals a disconnected state.
 		bar := f.reviewStrip()
 		fill(dc, bar, nativeBGR(0x1c282b))
-		hint := "未连接 · 点正文后单击音元托盘图标"
+		hint := "未连接 · 点音元收起，再点启用"
 		if a.tray != nil && a.tray.activationFailed {
 			hint = "音元启用失败 · 请检查输入法是否已启用"
 		}
