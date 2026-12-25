@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -24,10 +25,8 @@ BASE = '7ab355f4d67f755000932156dcd3b5baf88c526f'
 VERSION = '0.1.0-18u-test.32-dev'
 OUT = ROOT / '.generated/test32'
 DATA = ROOT / '.generated/touch-keyboard-resources'
-TARGETS = ('YimeTextService18u', 'YimeTouchFrontendEditTests',
-           'Yime18uProductRegistration', 'YimeTouchRegisteredFormalHostTests')
-OPTIONS = {'YIME_TOUCH_PRODUCT', 'YIME_TOUCH_FRONTEND', 'YIME_TOUCH_REGISTERED_FORMAL_HOST',
-           'YIME_18U_PRODUCT_REGISTRATION'}
+R4_SHA = '0a8a808780951545c3f77ba5ce7da42a20684e8d0c6705ac1040eec62f299ff6'
+R4 = ROOT.parent / 'test31-R4/YimeCore-18u-0.1.0-18u-test.31-windows-amd64.zip'
 PS = [sys.executable, 'tools/powershell/run_checked.py', '--edition', 'ps7']
 TAR = Path(os.environ['SystemRoot']) / 'System32/tar.exe'
 
@@ -60,21 +59,44 @@ def ps(script, **params):
     return run([*PS, '--script', script, '--params', json.dumps(params, default=str)])
 
 
+def check_changes(paths):
+    for name in paths:
+        if re.fullmatch(r'tools/yimecore/(dev32[^/]*|test_dev32[^/]*)\.(py|ps1|md)', name):
+            continue
+        if re.fullmatch(r'go-backend/cmd/yime-touch-keyboard/(delivery|review_guard_windows|'
+                        r'tray(_activation|_follow)?_windows|auto_focus_windows|four_windows|'
+                        r'[a-z0-9_]+_test)\.go', name):
+            continue
+        raise ValueError('Outside reviewed frontend-only scope; fresh native/protocol review required: ' + name)
+
+
+def native_inputs(tmp, head):
+    # Only immutable inputs from the reviewed release. Never use the installed
+    # DLL, another checkout's intermediate outputs, or a mutable compiler cache.
+    check_changes(git('diff', '--no-renames', '--name-only', BASE, head).splitlines())
+    native = tmp / 'pinned'
+    native.mkdir()
+    with R4.open('rb') as stream:
+        require(hashlib.file_digest(stream, 'sha256').hexdigest() == R4_SHA, 'Wrong R4 archive')
+        stream.seek(0)
+        with zipfile.ZipFile(stream) as z:
+            evidence = json.loads(z.read('package-evidence.json'))
+            require(evidence['sourceCommit'] == BASE and evidence['architecture'] == 'native-x64',
+                    'Wrong native provenance')
+            for dest, (kind, filename) in assembly.binary_map('x64').items():
+                if kind == 'native':
+                    name = 'payload/' + dest
+                    (native / filename).write_bytes(z.read(name))
+                    require(assembly.digest(native / filename) == evidence['files'][name], 'Wrong native bytes')
+    return native
+
+
 def compile_all(tmp, head):
     env = build_environment('amd64')
     env.update(GIT_DIR=git('rev-parse', '--absolute-git-dir'), GIT_WORK_TREE=str(ROOT),
                GOCACHE=str(OUT / 'go-cache'), GOPROXY='off', PYTHONUTF8='1', YIME_TEST_LIVE_TRAY='0')
-    native = OUT / 'native'
+    release = native_inputs(tmp, head)
     go = ROOT / 'go-backend'
-    print('MSBuild x64 Release + memory-only edit test', flush=True)
-    run(['cmake', '-S', 'YimeTextServiceExperiment', '-B', native, '-G', 'Visual Studio 17 2022',
-         '-A', 'x64', *['-D' + k + '=ON' for k in sorted(OPTIONS)]], env)
-    cache = (native / 'CMakeCache.txt').read_text(encoding='utf-8')
-    require(set(re.findall(r'^(YIME_\w+):BOOL=ON$', cache, re.M)) == OPTIONS, 'Foreign CMake options')
-    run(['cmake', '--build', native, '--config', 'Release', '--target', *TARGETS], env, timeout=1200)
-    release = native / 'Release'
-    require('PASS frontend edits' in run([release / 'YimeTouchFrontendEditTests.exe'], env, timeout=60),
-            'Missing native test marker')
     print('Go TSF, tray and recovery tests', flush=True)
     tests = run(['go', 'test', '-json', '-count=1', '-run',
                  '^Test(Tray|Candidate31|Guard|RunGuard|Review|Delivery|NoNested|AutoFocus|FourReviewedBoards|'
@@ -105,7 +127,7 @@ def compile_all(tmp, head):
             and info.get('popupMap') == desktop.TRAY_LAYOUTS[4], 'Four-board identity mismatch')
     for layout in desktop.TRAY_LAYOUTS:
         require(digest(front / layout) == digest(ROOT / layout), 'Layout mismatch')
-    return release, front, dict(goPassed=len(passed), skipped=skipped, nativeMemory='pass')
+    return release, front, dict(goPassed=len(passed), skipped=skipped, nativeMemory='not-run')
 
 
 def check_inventory(product, simple, files):
@@ -138,11 +160,15 @@ def make_tar(tmp, head, release, front):
     disc = tmp / 'disc'
     disc.mkdir()
     tar = disc / 'TEST32.TAR'
+    provenance = tmp / 'origins.json'
+    provenance.write_text(json.dumps(dict(nativeCommit=BASE, nativeArchiveSHA256=R4_SHA,
+                               goCommit=head, version=VERSION), indent=2), encoding='utf-8')
+    files[provenance.name] = assembly.digest(provenance)
     with tarfile.open(tar, 'x', format=tarfile.USTAR_FORMAT) as out:
         for name in sorted(files):
             row = tarfile.TarInfo(name)
             row.size = files[name]['bytes']
-            with (stage / name).open('rb') as stream:
+            with (provenance if name == provenance.name else stage / name).open('rb') as stream:
                 out.addfile(row, stream)
     with tarfile.open(tar, 'r:') as archive:
         require(archive.getnames() == sorted(files), 'Archive inventory')
@@ -169,6 +195,7 @@ def build(tmp, head):
     iso = tmp / 'test32.iso'
     ps(HERE / 'dev32-media.ps1', Directory=tar.parent, Destination=iso)
     receipt = dict(schema='yime-dev32-data-v1', version=VERSION, sourceCommit=head,
+                   nativeCommit=BASE, nativeArchiveSHA256=R4_SHA,
                    isoSHA256=digest(iso), tarSHA256=digest(tar), tests=tests,
                    manifest=files['product-package.json'], descriptor=files['payload/installed-18u-product.json'],
                    publisherTrust='not-established', installed=False, registered=False)
@@ -199,7 +226,8 @@ def main():
     if args.action != 'build' and not re.fullmatch('[0-9a-fA-F]{64}', args.sha256 or ''):
         parser.error('verify and attach require --sha256')
     require(not any(os.getenv(k) for k in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')), 'Foreign Git selection')
-    for path in [ROOT / '.generated', DATA, OUT, OUT / 'native', OUT / 'go-cache', OUT / 'build.lock',
+    require((ROOT / '.git').is_dir(), 'Use an independent checkout for Go revision stamps')
+    for path in [ROOT / '.generated', DATA, OUT, OUT / 'go-cache', OUT / 'build.lock',
                  OUT / 'test32.iso', OUT / 'receipt.json']:
         require(not path.is_symlink() and not path.is_junction(), 'Linked work path')
     OUT.mkdir(parents=True, exist_ok=True)
