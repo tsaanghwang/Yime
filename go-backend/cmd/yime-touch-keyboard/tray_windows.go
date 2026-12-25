@@ -53,6 +53,9 @@ const (
 // Owned only by the window thread. An explicit hide lasts for the current
 // activation. No tray message may acknowledge an uncertain edit or restore a lease.
 type keyboardTray struct {
+	activate                   func() error
+	activationFailed           bool
+	lastBody                   hostTarget
 	preview56                  bool
 	icon, reopen               uintptr
 	created                    uint32
@@ -116,7 +119,7 @@ func keyboardIcon() uintptr {
 func (t *keyboardTray) data(h uintptr) trayIconData {
 	d := trayIconData{Window: h, ID: trayIconID, Flags: 1 | 2 | 4 | 0x80, Callback: wmTray, Icon: t.icon} // MESSAGE | ICON | TIP | SHOWTIP
 	d.Size = uint32(unsafe.Sizeof(d))
-	tip := "音元拼音 · 触摸键盘（单击显示或收起，右键退出）"
+	tip := "音元拼音 · 单击启用或收起，右键退出"
 	if t.preview56 {
 		tip = "音元拼音（56键触摸盘） · 本地试按（单击显示或收起，右键退出）"
 	}
@@ -222,6 +225,9 @@ func (a *ui) startTray() {
 	}
 	msg, _, _ := U("RegisterWindowMessageW").Call(ptr(str("TaskbarCreated")))
 	a.tray.created = uint32(msg)
+	if a.o.InstalledTSF && a.o.fourBoards() && !installed18uidentity.Acceptance && !a.tray.preview56 {
+		a.tray.activate = activateInstalledProfile
+	}
 	a.refreshTray()
 }
 
@@ -289,14 +295,14 @@ func (a *ui) trayCallback(w, l uintptr) {
 		}
 		switch uint16(l) {
 		case 0x400, 0x401:
-			a.trayCommand(trayToggle) // NIN_SELECT / NIN_KEYSELECT
+			a.onTraySelect() // NIN_SELECT / NIN_KEYSELECT
 		case 0x7b:
 			a.trayMenu() // WM_CONTEXTMENU
 		}
 	} else if w == trayIconID {
 		switch l {
 		case 0x202:
-			a.trayCommand(trayToggle)
+			a.onTraySelect()
 		case 0x205:
 			a.trayMenu()
 		}

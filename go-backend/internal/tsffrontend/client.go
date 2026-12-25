@@ -98,6 +98,7 @@ type Transport interface {
 	Close() error
 }
 type Client struct {
+	recoveryID   string
 	mu           sync.Mutex
 	transport    Transport
 	sequence     uint64
@@ -186,6 +187,10 @@ func (c *Client) call(operation string, fields map[string]any, outcome string, a
 	}
 	for k, v := range fields {
 		request[k] = v
+	}
+	if mutating && c.recoveryID != "" {
+		request["recoveryId"] = c.recoveryID
+		c.recoveryID = ""
 	}
 	raw, err := json.Marshal(request)
 	if err != nil || len(raw) >= 16384 {

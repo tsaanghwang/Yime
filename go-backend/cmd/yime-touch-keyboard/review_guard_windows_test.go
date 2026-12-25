@@ -210,7 +210,7 @@ func TestGuardCrash(t *testing.T) {
 			}
 			if mode == "inflight" {
 				b, err := os.ReadFile(filepath.Join(dir, recordFile))
-				if err != nil || string(b) != pendingRecord {
+				if target, id, ok := readSlot(b); err != nil || !ok || target != (hostTarget{1, 2, 3, 4}) || len(id) != 32 {
 					t.Fatal("no pre-send record")
 				}
 			}

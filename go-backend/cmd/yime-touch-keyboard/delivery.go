@@ -30,12 +30,13 @@ type deliveryTicket struct {
 
 // Only the installed four-board frontend attaches a persistent store.
 type deliveryStore interface {
-	begin() error
+	begin(hostTarget) (string, error)
 	settle() error
 }
 
 type deliveryGate struct {
 	store                   deliveryStore
+	recoveryID              string
 	target                  hostTarget
 	epoch                   uint64
 	blocked                 bool
@@ -105,7 +106,9 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 	g.inFlight = true
 	defer func() { g.inFlight = false }()
 	if g.store != nil {
-		if err := g.store.begin(); err != nil {
+		rid, err := g.store.begin(t.target)
+		g.recoveryID = rid
+		if err != nil {
 			g.noteOutcome(o, "明确未发送")
 			g.pause(false)
 			g.last = "未结算记录写入失败，未发送"
@@ -275,6 +278,7 @@ func (g *deliveryGate) acknowledge(e *reviewEvent) bool {
 	}
 	g.invalidate("已核对，等待重新连接")
 	g.pending = nil
+	g.recoveryID = ""
 	g.reviewTarget = hostTarget{}
 	g.blocked = false
 	return true

@@ -13,6 +13,8 @@ type frontendSession interface {
 }
 
 type focusProbe struct {
+	reviewID   string
+	confirm    *reviewEvent
 	generation uint64
 	target     hostTarget
 	client     frontendSession
@@ -41,11 +43,15 @@ func newFocusFollower(dial func(hostTarget) (frontendSession, error)) *focusFoll
 }
 
 func (f *focusFollower) start(now time.Time, target hostTarget, existing frontendSession) bool {
+	return f.startCheck(now, target, existing, "", nil)
+}
+
+func (f *focusFollower) startCheck(now time.Time, target hostTarget, existing frontendSession, id string, confirm *reviewEvent) bool {
 	if f.pending || f.stopped || f.suspended {
 		return false
 	}
 	f.pending, f.lastAttempt = true, now
-	probe := focusProbe{generation: f.generation, target: target, client: existing, binding: existing == nil}
+	probe := focusProbe{reviewID: id, confirm: confirm, generation: f.generation, target: target, client: existing, binding: existing == nil}
 	dial, results, done := f.dial, f.results, f.done
 	go func() {
 		if probe.binding {
@@ -53,6 +59,13 @@ func (f *focusFollower) start(now time.Time, target hostTarget, existing fronten
 				probe.err = errors.New("missing focus endpoint dialer")
 			} else {
 				probe.client, probe.err = dial(probe.target)
+				if probe.err == nil && id != "" {
+					if c, ok := probe.client.(interface{ VerifyTerminal(string) error }); ok {
+						probe.err = c.VerifyTerminal(id)
+					} else {
+						probe.err = errors.New("no authenticated completion query")
+					}
+				}
 			}
 		} else {
 			probe.err = probe.client.Status()

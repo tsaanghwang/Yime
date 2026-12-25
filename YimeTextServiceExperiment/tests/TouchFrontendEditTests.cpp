@@ -635,6 +635,36 @@ struct DispatcherFixture {
     void edit(){send("edit",{{"text","new"},{"key",""},{"extend",false}});}
     void backspace(){send("edit",{{"text",""},{"key","Backspace"},{"extend",false}});}
 };
+void terminalChecks() {
+    DispatcherFixture f;
+    f.context.synchronousEdit=true;
+    f.bind();
+    f.send("terminal"); f.expect("unverified",false,2);
+    const std::string id="0123456789abcdef0123456789abcdef";
+    f.send("edit",{{"text","new"},{"key",""},{"extend",false},{"recoveryId",id}});
+    f.endpoint->tick(); f.expect("applied",true,3);
+    auto original=f.m.text;
+    f.endpoint->closePipe(); f.sequence=0; f.bind();
+    f.send("terminal"); f.expect(("terminal-"+id).c_str(),true,2);
+    check(f.m.text==original,"no replay");
+    f.endpoint->receipt->focus=reinterpret_cast<HWND>(66);
+    f.send("terminal"); f.expect("unverified",false,3);
+    f.endpoint->receipt->focus=reinterpret_cast<HWND>(2);
+    f.endpoint->receipt->context.Reset();
+    f.send("terminal"); f.expect("unverified",false,4);
+    Completion r; r.tag=91; r.inserted=true; r.target='A'; r.modifier=VK_CONTROL;
+    r.returnedMessage(nullptr,WM_KEYDOWN,VK_CONTROL,92);
+    check(!r.finished() && !r.returned,"foreign event");
+    r.returnedMessage(nullptr,WM_KEYDOWN,VK_CONTROL,91);
+    r.returnedMessage(nullptr,WM_KEYDOWN,'A',91);
+    r.returnedMessage(nullptr,WM_KEYUP,'A',91);
+    check(!r.finished(),"missing release");
+    r.returnedMessage(nullptr,WM_KEYUP,VK_CONTROL,91);
+    check(r.finished(),"matched dispatch completed");
+    r.inserted=false; check(!r.finished(),"partial insertion");
+    r.inserted=true; r.returnedMessage(nullptr,WM_KEYUP,VK_CONTROL,91);
+    check(!r.finished(),"ambiguous duplicate");
+}
 void singleParagraphEnter() {
     const json enter{{"text",""},{"key","Enter"},{"extend",false}};
     for (bool sync : {false,true}) {
@@ -1620,7 +1650,7 @@ int main() {
         diagnosticsAreOptionalAndContentFree();diagnosticsDescribeLimitedRanges();
         focusedChildLease();failures();reentrantRevocation();readonlyStatusAndEpochs();
         eligibilityRevokesDelayedEdits();newBindingDoesNotReviveOldCallback();selectionReadReentrancy();continuousConfirmedText();
-        singleParagraphEnter();dispatcherRequestCompletionPaths();requestReturnReentrancyKeepsOriginalLease();
+        terminalChecks();singleParagraphEnter();dispatcherRequestCompletionPaths();requestReturnReentrancyKeepsOriginalLease();
         statusQueryReentrancyKeepsOriginalObservation();bindingQueryOutputsCannotTargetReentrantBinding();
         dispatcherDeleteFailuresStayUnknown();dispatcherDeleteReadbackAndRecovery();
         navigationDiagnostics();dispatcherDiagnosticsPreserveV2();requestDiagnosticsDistinguishSessionResultAvailability();

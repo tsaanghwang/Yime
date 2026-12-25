@@ -123,6 +123,9 @@ func (a *ui) pollTray(now time.Time) {
 		return
 	}
 	target := a.host.current()
+	if t.activate != nil && !shellForeground() {
+		t.lastBody = target
+	}
 	activation, known := trayProfileHint(target)
 	a.followTrayProfile(now, activation, known && target == a.host.current())
 }

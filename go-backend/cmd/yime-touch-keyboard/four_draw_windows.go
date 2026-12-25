@@ -278,11 +278,14 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 		fill(dc, c.panel, nativeBGR(0x1c282b))
 		nativeDrawCaption(dc, "上次操作结果不明，已暂停输入", c.title, 0xffd9a5, fonts.control, fonts.top)
 		detail := a.host.lastAction + " · 请检查原应用，不会重发"
-		label, color := "未证实终止", uint32(0x465255)
+		label, color := "等待终止证据", uint32(0x465255)
+		if a.host.recoveryID == "" && a.host.pending != nil && !a.host.pending.terminal {
+			label = "无可核验编号"
+		}
 		if a.canContinue() {
 			label, color = "已核对，继续", 0xa64510
 		} else if a.host.pending != nil && a.host.pending.terminal {
-			label = "请回原文档"
+			label = "请回原文档核对"
 		}
 		fill(dc, c.confirm, nativeBGR(color))
 		fill(dc, c.hide, nativeBGR(0x17695f))
@@ -293,7 +296,11 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 		// Retiring the diagnostic band never conceals a disconnected state.
 		bar := f.reviewStrip()
 		fill(dc, bar, nativeBGR(0x1c282b))
-		nativeDrawCaption(dc, "未连接 · 请选择音元拼音并点正文", bar, 0xffd9a5, fonts.control, fonts.top)
+		hint := "未连接 · 点正文后单击音元托盘图标"
+		if a.tray != nil && a.tray.activationFailed {
+			hint = "音元启用失败 · 请检查输入法是否已启用"
+		}
+		nativeDrawCaption(dc, hint, bar, 0xffd9a5, fonts.control, fonts.top)
 	}
 }
 

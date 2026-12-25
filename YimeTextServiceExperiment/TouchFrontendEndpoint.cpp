@@ -192,7 +192,43 @@ struct SessionIdentity {
         return nullptr;
     }
 };
+// One receipt per endpoint. It survives pipe retirement, never TIP teardown.
+// Its original TSF identities are retained to exclude ABA through a reused HWND.
+struct Completion {
+    std::string id;
+    HWND root=nullptr, focus=nullptr;
+    ComPtr<ITfDocumentMgr> document;
+    ComPtr<ITfContext> context;
+    bool terminal=false;
+    ULONG_PTR tag=0;
+    WORD target=0, modifier=0;
+    unsigned returned=0;
+    bool inserted=false, invalid=false;
+    // An observed key press or a deadline is not completion. Require the
+    // entire tagged sequence to have returned from the original window proc.
+    void returnedMessage(HWND hwnd, UINT msg, WPARAM vk, ULONG_PTR extra) noexcept {
+        if (!tag || extra!=tag || invalid || (msg!=WM_KEYDOWN && msg!=WM_KEYUP)) return;
+        const unsigned total=modifier?4:2;
+        const auto expected=modifier && (returned==0 || returned==3)?modifier:target;
+        if (hwnd!=focus || vk!=expected || returned>=total ||
+            (msg==WM_KEYDOWN)!=(returned<total/2)) {invalid=true;return;}
+        ++returned;
+    }
+    bool finished() const noexcept {
+        return tag ? inserted && !invalid && returned==(modifier?4u:2u) : terminal;
+    }
+};
+thread_local Completion* watchingCompletion=nullptr;
+LRESULT CALLBACK observeReturned(int code, WPARAM w, LPARAM l) noexcept {
+    if (code==HC_ACTION && l && watchingCompletion) {
+        const auto& m=*reinterpret_cast<const CWPRETSTRUCT*>(l);
+        watchingCompletion->returnedMessage(m.hwnd,m.message,m.wParam,
+            static_cast<ULONG_PTR>(GetMessageExtraInfo()));
+    }
+    return CallNextHookEx(nullptr,code,w,l);
+}
 struct Lease {
+    std::shared_ptr<Completion> completion;
     WCHAR closing = 0;
     ComPtr<ITfThreadMgr> manager;
     ComPtr<ITfDocumentMgr> document;
@@ -634,6 +670,7 @@ class Edit final : public ITfEditSession {
 public:
     Edit(std::shared_ptr<Lease> lease, std::wstring text, std::string key, bool extend)
         : lease_(std::move(lease)), text_(std::move(text)), key_(std::move(key)), extend_(extend) {
+        completion_=lease_->completion;
         lease_->diagnostic.action = diagnosticAction(key_, !text_.empty() && key_.empty());
         lease_->diagnostic.extend = extend_;
         YimeModuleAddRef();
@@ -654,6 +691,9 @@ public:
         // This check is deliberately inside the actual edit callback.
         if (lease_->valid(diagnostic)) { lease_->attempted = true; hr = apply(cookie); }
         lease_->outcome = hr; lease_->completed = true;
+        // The exact TSF callback finished, even if its result is unknown.
+        // A new request cannot inherit this proof.
+        if (completion_) completion_->terminal=true;
         observe(diagnostic, {td::Stage::Complete, hr, true, 0, 0, 0, 0, lease_->attempted, lease_->completed});
         return hr;
     }
@@ -825,6 +865,7 @@ private:
     }
     std::atomic<ULONG> refs_{1};
     std::shared_ptr<Lease> lease_;
+    std::shared_ptr<Completion> completion_;
     std::wstring text_;
     std::string key_;
     bool extend_;
@@ -836,6 +877,31 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
     HostKeyPlatform keys;
     HostKey hostKey;
     HHOOK pressObserver = nullptr;
+    HHOOK returnObserver = nullptr;
+    std::shared_ptr<Completion> receipt;
+    void stopWatching() noexcept {
+        if (watchingCompletion==receipt.get()) watchingCompletion=nullptr;
+        if (returnObserver) { UnhookWindowsHookEx(returnObserver); returnObserver=nullptr; }
+    }
+    void remember(const std::string& id, const std::shared_ptr<Lease>& original) {
+        // Preserve observations across a pipe timeout. Only a new mutation
+        // supersedes the last operation. Reuse the thread-local observer.
+        if (watchingCompletion==receipt.get()) watchingCompletion=nullptr;
+        auto r=std::make_shared<Completion>();
+        r->id=id; r->root=original->window; r->focus=original->focus;
+        r->document=original->document; r->context=original->context;
+        receipt=r;
+        original->completion=r;
+    }
+    void watch(const std::shared_ptr<Completion>& r,ULONG_PTR tag,WORD vk,WORD modifier) {
+        if (!r) return;
+        r->tag=tag; r->target=vk; r->modifier=modifier;
+#ifdef YIME_TOUCH_FRONTEND_MEMORY_TEST
+        if (memoryOnly) return;
+#endif
+        if (!returnObserver) returnObserver=SetWindowsHookExW(WH_CALLWNDPROCRET,observeReturned,nullptr,GetCurrentThreadId());
+        if (returnObserver) watchingCompletion=r.get();
+    }
     uint32_t hostKeySerial = 0;
     ComPtr<ITfThreadMgr> manager;
     TfClientId client;
@@ -888,6 +954,7 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         YimeModuleAddRef();
     }
     ~Impl() {
+        stopWatching();
         eligibility->alive = false;
         invalidate(); closePipe();
         if (window) {
@@ -1075,6 +1142,11 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         else { require(GetLastError() == ERROR_IO_PENDING); pending = true; }
     }
     void reply(bool ok, const char* outcome, const char* reason = nullptr) {
+        if (receipt && lease && receipt==lease->completion && !receipt->tag && !receipt->terminal) {
+            const std::string_view result(outcome);
+            if (result=="key-not-sent" || result=="key-modifier-held" || result=="hold-stopped" ||
+                result=="key-rejected" || result=="edit-not-sent") receipt->terminal=true;
+        }
         json response{{"version", 2}, {"sequence", sequence}, {"ok", ok}, {"outcome", outcome}, {"retryAllowed", false},
             {"activationId", identity.activationId}, {"generation", identity.generation}};
         if (reason) response["reason"] = reason;
@@ -1092,11 +1164,18 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         else { require(GetLastError() == ERROR_IO_PENDING); pending = true; }
     }
     void dispatch() {
-        const auto q = json::parse(input); input.clear();
+        auto q = json::parse(input); input.clear();
         require(q.is_object() && q.size() >= 3 && q.value("version", 0) == 2 &&
             q.at("sequence").is_number_unsigned() && sequence < UINT64_MAX && q.at("sequence").get<uint64_t>() == sequence + 1);
         ++sequence;
         const auto op = q.at("operation").get<std::string>();
+        std::string rid;
+        if ((op=="edit" || op=="key") && q.contains("recoveryId")) {
+            rid=q.at("recoveryId").get<std::string>();
+            require(rid.size()==32 && rid.find_first_not_of("0123456789abcdef")==std::string::npos &&
+                    rid.find_first_not_of('0')!=std::string::npos);
+            q.erase("recoveryId");
+        }
         diagnosticEdit = op == "edit";
         diagnosticRequested = false;
         if (op == "bind") {
@@ -1135,6 +1214,21 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         // Validation itself calls the host and may retire this binding. Keep
         // its recorder alive, then abandon old dispatch without touching a new one.
         const auto requestLease = lease;
+        if (op=="terminal") {
+            require(q.size()==5);
+            const auto saved=receipt;
+            const auto why=sessionRejection(identity,requestLease,q);
+            if (lease!=requestLease) return;
+            if (!why && saved && saved==receipt && saved->finished() && requestLease &&
+                requestLease->active && !identity.rejection(q) &&
+                saved->root==requestLease->window && saved->focus==requestLease->focus &&
+                saved->document.Get()==requestLease->document.Get() &&
+                saved->context.Get()==requestLease->context.Get()) {
+                const auto proof="terminal-"+saved->id;
+                reply(true,proof.c_str());
+            } else reply(false,"unverified");
+            return;
+        }
         if (op == "status") {
             require(q.size() == 5);
             const auto why = sessionRejection(identity, requestLease, q);
@@ -1156,6 +1250,16 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         }
         const auto why = sessionRejection(identity, requestLease, q, diagnostic);
         if (lease != requestLease) return;
+        if (op=="key" || op=="edit") {
+            if (requestLease && !rid.empty()) {
+                remember(rid,requestLease);
+                if (lease!=requestLease) return;
+                if (why) receipt->terminal=true;
+            } else {
+                stopWatching(); receipt.reset();
+                if (requestLease) requestLease->completion.reset();
+            }
+        }
         if (why) {
             closeAfterWrite = true; reply(false, op == "key" ? "key-rejected" : "failed", why); return;
         }
@@ -1200,11 +1304,14 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             hostKey.deadline = GetTickCount64() + HostKeyWaitMs;
             // The lease was verified just above on this thread. Register, then
             // send at once, so the key waits as briefly as the host allows.
+            const auto proof=requestLease->completion;
+            watch(proof,hostKey.tag,vk,chord.modifier);
             hostKey.armed = keys.now();
             phase = Phase::HostKey;
             const ULONG_PTR tag = hostKey.tag;
             if (chord.modifier) {
                 const UINT inserted = sendShortcut(chord, tag, keys.insert);
+                if (proof) { proof->inserted=inserted==4; if (!inserted) {proof->tag=0;proof->terminal=true;} }
                 if (hostKey.tag!=tag) return;
                 if (inserted == 4) { hostKey.trace.inserted=true; return; }
                 hostKey = HostKey{};
@@ -1212,6 +1319,7 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
                 closeAfterWrite = true; reply(false, "unknown"); return;
             }
             const UINT inserted = keys.send(vk, tag, false);
+            if (proof) { proof->inserted=inserted==2; if (!inserted) {proof->tag=0;proof->terminal=true;} }
             if (inserted == 2) return;
             hostKey = HostKey{};
             if (inserted == 0) { reply(true, "key-not-sent"); return; }
@@ -1342,14 +1450,14 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             if (phase == Phase::HostKey) {
                 if (!hostKey.up && GetTickCount64() <= hostKey.deadline) return;
                 const auto tag=hostKey.tag;
-                const auto receipt=hostKey.decision==HostKey::Decision::Pending && hostKey.watch ?
+                const auto copyResult=hostKey.decision==HostKey::Decision::Pending && hostKey.watch ?
                     observeCopy() : Receipt::Unknown;
-                if (phase!=Phase::HostKey || hostKey.tag!=tag || receipt==Receipt::Waiting) return;
+                if (phase!=Phase::HostKey || hostKey.tag!=tag || copyResult==Receipt::Waiting) return;
                 const HostKey key = hostKey;
                 hostKey = HostKey{};
                 // Delivered means this thread took the press and let it through.
                 // What the application does with the key is its own behaviour.
-                if (receipt==Receipt::Delivered || (key.decision == HostKey::Decision::Allow && key.down)) { reply(true, "delivered"); return; }
+                if (copyResult==Receipt::Delivered || (key.decision == HostKey::Decision::Allow && key.down)) { reply(true, "delivered"); return; }
                 if (key.decision == HostKey::Decision::Veto && key.downEaten && !key.uncertain) {
                     if (key.why == HostKeyExpired || key.why == HostKeyModifier || key.why == HoldStopped) { reply(true, key.why); return; }
                     closeAfterWrite = true; reply(false, "key-rejected", key.why); return;

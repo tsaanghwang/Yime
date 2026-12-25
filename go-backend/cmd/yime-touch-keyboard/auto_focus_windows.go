@@ -84,8 +84,14 @@ func (a *ui) pollAutoFocus(now time.Time) {
 			if r.client != nil {
 				go r.client.Close()
 			}
-			a.review.ok = stable && allowed && f.matches(r, current) && r.client != nil && r.err == nil
+			a.review.ok = stable && allowed && f.matches(r, current) && r.client != nil && r.err == nil && r.reviewID == a.host.recoveryID && (r.reviewID == "" || current == a.host.reviewTarget)
 			a.review.target, a.review.gen = current, f.generation
+			if a.review.ok && r.reviewID != "" && a.host.pending != nil {
+				a.host.pending.terminal = true
+				if r.confirm != nil && r.confirm == a.host.pending && a.canContinue() && len(a.review.held) == 0 && len(a.nativeCN.contacts) == 0 {
+					a.resumeAutoFocus(r.confirm)
+				}
+			}
 		} else if r.binding {
 			if !adopt || r.err != nil {
 				if r.client != nil {
@@ -127,13 +133,21 @@ func (a *ui) pollAutoFocus(now time.Time) {
 		a.invalidate()
 	}
 	if a.reviewing() {
+		if a.tsf != nil {
+			a.loseHostFocus(autoFocusReviewMessage)
+			return
+		}
 		current := a.host.current()
 		if a.review.ok && (!allowed || current != a.review.target || f.generation != a.review.gen) {
 			a.review.ok = false
 			a.invalidate()
 		}
 		if allowed && current != (hostTarget{}) && !f.pending && a.tsf == nil && now.Sub(f.lastAttempt) >= time.Second && len(a.nativeCN.contacts) == 0 && !a.review.pressed && a.nativeCN.prefs.key == 0 {
-			f.start(now, current, nil)
+			if current == a.host.reviewTarget && a.host.pending != nil && a.host.recoveryID != "" {
+				f.startCheck(now, current, nil, a.host.recoveryID, nil)
+			} else if a.host.recoveryID == "" && a.host.reviewTarget.Window != 0 {
+				f.start(now, current, nil)
+			}
 		}
 		return
 	}
@@ -250,7 +264,7 @@ func (a *ui) reviewReady() bool {
 	return a.reviewing() && r.ok && a.follow != nil && a.follow.generation == r.gen && a.autoFocusAllowed() && r.target.Window != 0 && r.target == a.host.reviewTarget && a.host.current() == r.target
 }
 func (a *ui) canContinue() bool {
-	return a.reviewReady() && a.host.pending != nil && a.host.pending.terminal && !a.host.inFlight
+	return a.reviewReady() && (a.host.recoveryID == "" || !a.follow.pending) && a.host.pending != nil && a.host.pending.terminal && !a.host.inFlight
 }
 
 type reviewLayout struct{ panel, title, detail, confirm, hide rect }
@@ -314,7 +328,14 @@ func (a *ui) reviewUp(id uint32, x, y int32) bool {
 		if r.hide {
 			a.hideKeyboard(trayUserHidden)
 		} else if len(r.held) == 0 && a.canContinue() {
-			a.resumeAutoFocus(r.event)
+			if a.host.recoveryID != "" {
+				// Revalidate the exact document again after the new gesture.
+				// A stale result, failed probe or focus change consumes this click.
+				a.review.ok = false
+				a.follow.startCheck(time.Now(), r.target, nil, a.host.recoveryID, r.event)
+			} else {
+				a.resumeAutoFocus(r.event)
+			}
 		}
 	}
 	a.invalidate()

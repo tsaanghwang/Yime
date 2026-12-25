@@ -139,7 +139,7 @@ def build(repo, native, go, data, work, signature_file, source_commit, runner=su
     zip_name = ZIP_NAME if frontend is None else FRONTEND_ZIP_NAME
     four = frontend is not None and architecture == 'x64' and (Path(frontend) / 'go-backend/cmd/yime-touch-keyboard/fourboards/popup.json').is_file()
     if four:
-        version = '0.1.0-18u-test.29'
+        version = '0.1.0-18u-test.31'
         zip_name = 'YimeCore-18u-' + version + '-windows-amd64.zip'
     if architecture == 'arm64':
         version = ARM64_FRONTEND_VERSION
@@ -177,7 +177,9 @@ def build(repo, native, go, data, work, signature_file, source_commit, runner=su
         readme += '\nARM64 .9 在已合并 PR #113 的源码上重新完整制包，包含原固定 .8 的 Broker 原生架构门禁及生产资源描述符修复、保持 READY 语义的启动编排重构，以及 Go 构建环境隔离、输出路径边界和旧启动项枚举检查修复。共享主线前端及 test.13 私有字体生命周期修复保持。原固定 .8 的源码、下载与哈希身份不变；旧固定 .7 不包含 Broker 架构修复，已有现场反馈保留原范围，不继承为 .9 验收。不支持 ARM64EC、ARM64X 或仿真宿主验收外推。旧 ARM .5 的 v2 安装清单不代表 Frontend v2；只有该旧清单维护分支会移除旧 bin 前端及精确匹配的 Runtime 启动项，完整 .7 不重复此迁移。新版由 frontend 入口显式启动，不自动设开机启动。保留用户校准文件；默认适应屏幕与数字校准后的实测尺寸分别验收，旧物理结论不继承。实际升级前须另行确认固定包、操作范围和恢复方案并取得批准。\n'
     if four:
         readme = readme.replace('触控前端支持三模式和 CN/EN。','四盘前端支持中文变长码和英文直输。')
-        readme = readme.replace('点“核对后继续”','点左上角齿轮')
+        readme = readme.replace('点“核对后继续”','等待宿主提供终止证据并点“已核对，继续”，复核通过后')
+        readme = readme.replace('选择专用18u输入法并在宿主正文放置光标后','在正文放置光标并单击音元托盘图标后')
+        readme = 'test.31 x64 开发候选包，未做真机验收。\n若 test.30 仍有未结算操作，请勿安装。旧记录无操作编号，升级也无法解除暂停。\n\n' + readme
         readme += '\n' + (Path(frontend) / 'USER_GUIDE.zh-CN.md').read_text(encoding='utf-8')
     (package / 'README.zh-CN.md').write_text(readme, encoding='utf-8')
     files = inventory(package)

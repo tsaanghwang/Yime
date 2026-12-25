@@ -3,6 +3,11 @@
 package main
 
 import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,8 +24,9 @@ const (
 )
 
 type diskDelivery struct {
-	path   string
-	record *os.File
+	path    string
+	record  *os.File
+	pending string
 }
 
 func exclusiveFile(path string, disposition uint32) (*os.File, error) {
@@ -42,25 +48,62 @@ func (d *diskDelivery) write(value string) error {
 	return d.record.Sync()
 }
 
-func (d *diskDelivery) begin() error {
+// A single fixed-size, checksummed slot. No document text or key values.
+// A torn or legacy pending slot never authorizes a review.
+const slotSize = 7 + 16 + 8 + 8 + 4 + 4 + 32
+
+func slot(state string, t hostTarget, id []byte) []byte {
+	buf := make([]byte, slotSize)
+	copy(buf, state)
+	copy(buf[7:23], id)
+	binary.LittleEndian.PutUint64(buf[23:], uint64(t.Window))
+	binary.LittleEndian.PutUint64(buf[31:], uint64(t.Focus))
+	binary.LittleEndian.PutUint32(buf[39:], t.Process)
+	binary.LittleEndian.PutUint32(buf[43:], t.Thread)
+	hash := sha256.Sum256(buf[:47])
+	copy(buf[47:], hash[:])
+	return buf
+}
+func readSlot(buf []byte) (hostTarget, string, bool) {
+	if len(buf) != slotSize {
+		return hostTarget{}, "", false
+	}
+	if bytes.Equal(buf, slot("YIME3-C", hostTarget{}, nil)) {
+		return hostTarget{}, "", true
+	}
+	t := hostTarget{uintptr(binary.LittleEndian.Uint64(buf[23:])), uintptr(binary.LittleEndian.Uint64(buf[31:])), binary.LittleEndian.Uint32(buf[39:]), binary.LittleEndian.Uint32(buf[43:])}
+	if t.Window == 0 || t.Focus == 0 || t.Process == 0 || t.Thread == 0 || bytes.Equal(buf[7:23], make([]byte, 16)) || !bytes.Equal(buf, slot("YIME3-P", t, buf[7:23])) {
+		return hostTarget{}, "", false
+	}
+	return t, hex.EncodeToString(buf[7:23]), true
+}
+func (d *diskDelivery) begin(t hostTarget) (string, error) {
 	if d.record == nil {
 		// No initially empty file on idle launch. CREATE_NEW rejects a race.
 		f, err := exclusiveFile(d.path, syscall.CREATE_NEW)
 		if err != nil {
-			return err
+			return "", err
 		}
 		d.record = f
 	}
-	return d.write(pendingRecord)
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return "", err
+	}
+	d.pending = string(slot("YIME3-P", t, id[:]))
+	if err := d.write(d.pending); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(id[:]), nil
 }
 
 func (d *diskDelivery) settle() error {
 	if d.record == nil {
 		return os.ErrInvalid
 	}
-	if err := d.write(settledRecord); err != nil {
+	if err := d.write(string(slot("YIME3-C", hostTarget{}, nil))); err != nil {
 		// A clean write may have reached the cache even when flushing failed.
-		_ = d.write(pendingRecord)
+		_ = d.write(d.pending)
 		return err
 	}
 	return nil
@@ -93,17 +136,32 @@ func runGuard(dir string, g *deliveryGate) func() {
 		fail()
 		return closeGuard
 	}
-	var buf [len(settledRecord) + 1]byte
+	var buf [slotSize + 1]byte
 	n, readErr := d.record.ReadAt(buf[:], 0)
 	if readErr != io.EOF {
 		fail()
+		return closeGuard
+	}
+	if n == slotSize {
+		t, id, ok := readSlot(buf[:n])
+		if !ok {
+			fail()
+			return closeGuard
+		}
+		g.store = d
+		if id != "" {
+			d.pending = string(buf[:n])
+			g.pause(false)
+			g.reviewTarget = t
+			g.recoveryID = id
+			g.lastAction = "上次交付未结算"
+		}
 		return closeGuard
 	}
 	switch string(buf[:n]) {
 	case settledRecord:
 		g.store = d
 	case pendingRecord:
-		g.store = d
 		g.pause(false)
 		g.lastAction = "上次交付未结算"
 	default:
