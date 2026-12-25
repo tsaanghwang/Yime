@@ -27,10 +27,20 @@ type deliveryTicket struct {
 	target hostTarget
 	epoch  uint64
 }
+
+// Only the installed four-board frontend attaches a persistent store.
+type deliveryStore interface {
+	begin() error
+	settle() error
+}
+
 type deliveryGate struct {
+	store                   deliveryStore
 	target                  hostTarget
 	epoch                   uint64
 	blocked                 bool
+	inFlight                bool
+	pending                 *reviewEvent
 	reviewTarget            hostTarget        // Origin of the unknown mutation; independent of later focus.
 	lastAction, lastOutcome string            // fixed UI labels, never input text
 	unknownCounts           map[string]uint64 // in-memory, bounded by fixed action inventory
@@ -53,11 +63,14 @@ func (g *deliveryGate) restrictTarget(allowed hostTarget) {
 }
 
 func (g *deliveryGate) bind(t hostTarget) error {
+	if g.blocked || g.inFlight {
+		return errors.New("交付暂停，不能重新绑定")
+	}
 	if t.Window == 0 || t.Focus == 0 || t.Process == 0 || t.Thread == 0 || t != g.current() {
 		return fmt.Errorf("请先在目标应用文本区放置光标")
 	}
 	g.epoch++
-	g.target, g.blocked, g.seen = t, false, map[string]bool{}
+	g.target, g.seen = t, map[string]bool{}
 	g.reviewTarget = hostTarget{}
 	g.last = "目标已绑定；仅明确确认的文本会提交"
 	return nil
@@ -81,7 +94,7 @@ func (g *deliveryGate) invalidate(reason string) {
 	g.last = reason
 }
 func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
-	if !g.valid(t) {
+	if g.inFlight || !g.valid(t) {
 		return fmt.Errorf("目标或焦点世代已失效；取消本次输出，请重新绑定")
 	}
 	if id == "" || g.seen[id] {
@@ -89,6 +102,30 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 	}
 	// Consume before calling the OS. A failed/partial/unknown send is never replayed.
 	g.seen[id] = true
+	g.inFlight = true
+	defer func() { g.inFlight = false }()
+	if g.store != nil {
+		if err := g.store.begin(); err != nil {
+			g.noteOutcome(o, "明确未发送")
+			g.pause(false)
+			g.last = "未结算记录写入失败，未发送"
+			return hostEditNotSent{fmt.Errorf("%s: %w", g.last, err)}
+		}
+	}
+	// No deferred settlement: a panic or process exit must leave the record.
+	err := g.dispatch(t, o)
+	if !g.blocked && g.store != nil {
+		if saveErr := g.store.settle(); saveErr != nil {
+			g.pause(false)
+			g.reviewTarget = t.target
+			g.last = "交付记录结算失败，已暂停"
+			return fmt.Errorf("%s: %w", g.last, saveErr)
+		}
+	}
+	return err
+}
+
+func (g *deliveryGate) dispatch(t deliveryTicket, o tk.Output) error {
 	if err := g.send(t.target, o); err != nil {
 		if o.Text == "" && tsffrontend.ConfirmedNoOp(o.Key, err) {
 			g.noteOutcome(o, "明确未执行")
@@ -119,14 +156,16 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 			return err
 		}
 		g.noteOutcome(o, "待核对")
-		g.blocked = true
+		g.pause(false)
 		g.reviewTarget = t.target
 		g.last = "发送失败或结果不明；核对目标文本后重新绑定，不自动补发"
 		return fmt.Errorf("%s: %w", g.last, err)
 	}
 	if !g.valid(t) {
 		g.noteOutcome(o, "待核对")
-		g.blocked = true
+		// A matched TSF applied reply settles a text mutation even if focus
+		// changed during return. Key handoff cannot prove the host queue drained.
+		g.pause(o.Text != "")
 		g.reviewTarget = t.target
 		g.last = "发送期间焦点变化；结果不明，请核对文本并重新绑定"
 		return fmt.Errorf("%s", g.last)
@@ -211,4 +250,32 @@ func (g *deliveryGate) unknownSummary() string {
 		parts = append(parts, fmt.Sprintf("另 %d 类", len(keys)-3))
 	}
 	return "待核对计数：" + strings.Join(parts, " · ")
+}
+
+// Each event belongs to a single synchronous send. Never infer termination
+// from a probe, a window closing, or elapsed time.
+type reviewEvent struct{ terminal bool }
+
+func (g *deliveryGate) pause(terminal bool) {
+	if g.blocked {
+		return
+	}
+	g.pending = &reviewEvent{terminal: terminal}
+	g.blocked = true
+}
+func (g *deliveryGate) acknowledge(e *reviewEvent) bool {
+	if !g.blocked || g.inFlight || e == nil || e != g.pending || !e.terminal {
+		return false
+	}
+	if g.store != nil {
+		if err := g.store.settle(); err != nil {
+			g.last = "核对记录写入失败，仍暂停"
+			return false
+		}
+	}
+	g.invalidate("已核对，等待重新连接")
+	g.pending = nil
+	g.reviewTarget = hostTarget{}
+	g.blocked = false
+	return true
 }

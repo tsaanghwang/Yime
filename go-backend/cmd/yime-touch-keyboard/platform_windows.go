@@ -360,6 +360,9 @@ func run(o options) error {
 				defer a.saveEditTrace()
 			}
 			a.initHost()
+			if o.InstalledTSF && o.fourBoards() {
+				defer installedGuard(a.host)()
+			}
 			if o.NativeCN && o.InstalledTSF {
 				a.loseHostFocus("Waiting for the dedicated 18u TSF profile in the target document")
 			}
@@ -591,6 +594,7 @@ func (a *ui) invalidate() {
 }
 func (a *ui) cancel() {
 	a.review.pressed = false
+	a.review.fingers = nil
 	a.review.button = rect{}
 	a.stopHold()
 	a.penRecontact = penRecontact{}
@@ -606,6 +610,12 @@ func (a *ui) cancel() {
 }
 func (a *ui) down(id uint32, x, y int32) {
 	if a.nativeCN != nil {
+		if a.o.InstalledTSF && a.nativeCN.four != nil {
+			if a.review.held == nil {
+				a.review.held = make(map[uint32]bool)
+			}
+			a.review.held[id] = true
+		}
 		a.nativeDown(id, x, y)
 		return
 	}
@@ -650,6 +660,7 @@ func (a *ui) move(id uint32, x, y int32) {
 }
 func (a *ui) up(id uint32, x, y int32) {
 	if a.nativeCN != nil {
+		delete(a.review.held, id)
 		a.nativeUp(id, x, y)
 		return
 	}

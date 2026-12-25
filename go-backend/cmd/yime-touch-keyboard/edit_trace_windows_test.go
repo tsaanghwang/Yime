@@ -92,9 +92,7 @@ func TestCN55TraceReleaseToReceiptAndRecovery(t *testing.T) {
 				if a.follow.pending || !a.host.blocked {
 					t.Fatal("automatic rebind")
 				}
-				if err := a.bindHost(); err != nil {
-					t.Fatal(err)
-				}
+				simulateReviewedCompletion(t, a)
 			}
 			settleAutoUI(t, a, now.Add(2*time.Second), func() bool { return a.tsf != nil })
 			if next.edits != 0 {

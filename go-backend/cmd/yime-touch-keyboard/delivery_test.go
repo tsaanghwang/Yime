@@ -176,7 +176,7 @@ func TestHostEnterPreservesShiftAndConfirmationPolicy(t *testing.T) {
 		t.Fatalf("Chinese Shift+Enter stopped confirming candidate: %+v", outputs)
 	}
 }
-func TestDeliveryFailureAndFocusDuringSendBlockUntilExplicitBind(t *testing.T) {
+func TestDeliveryFailureAndFocusDuringSendRequireReviewAndTermination(t *testing.T) {
 	for _, kind := range []string{"zero", "partial", "focus"} {
 		t.Run(kind, func(t *testing.T) {
 			a := hostTarget{1, 2, 3, 4}
@@ -200,6 +200,18 @@ func TestDeliveryFailureAndFocusDuringSendBlockUntilExplicitBind(t *testing.T) {
 			}
 			if err := g.deliver(ticket, "two", tk.Output{Text: "文"}); err == nil || calls != 1 {
 				t.Fatal("continued after uncertainty")
+			}
+			if g.bind(a) == nil || g.bindAutomatic(a) == nil || g.acknowledge(&reviewEvent{terminal: true}) {
+				t.Fatal("bind or unrelated proof unlocked")
+			}
+			if kind != "focus" {
+				if g.acknowledge(g.pending) || !g.blocked {
+					t.Fatal("unknown unlocked")
+				}
+				return
+			}
+			if !g.acknowledge(g.pending) {
+				t.Fatal("applied text not reviewable")
 			}
 			g.send = func(hostTarget, tk.Output) error { calls++; return nil }
 			if err := g.bind(a); err != nil {
@@ -296,5 +308,26 @@ func TestOutcomeSummaryNeverRecordsText(t *testing.T) {
 	g.noteOutcome(tk.Output{Key: "CtrlV"}, "待核对")
 	if g.unknownCounts["文字/候选"] != 1 || g.unknownCounts["其他编辑"] != 1 || g.unknownCounts["Ctrl+V"] != 2 || g.unknownSummary() != "待核对计数：Ctrl+V 2 · 其他编辑 1 · 文字/候选 1" {
 		t.Fatal(g.unknownSummary())
+	}
+}
+
+func TestNoNestedDeliveryOrLateKeyUnlock(t *testing.T) {
+	target := hostTarget{1, 2, 3, 4}
+	g := &deliveryGate{current: func() hostTarget { return target }}
+	if err := g.bind(target); err != nil {
+		t.Fatal(err)
+	}
+	ticket := g.ticket()
+	count := 0
+	g.send = func(hostTarget, tk.Output) error {
+		count++
+		if count != 1 || g.bind(target) == nil || g.deliver(ticket, "nested", tk.Output{Text: "x"}) == nil {
+			t.Fatal("reentrant send")
+		}
+		g.invalidate("focus changed")
+		return nil
+	}
+	if g.deliver(ticket, "first", tk.Output{Key: "CtrlV"}) == nil || count != 1 || !g.blocked || g.acknowledge(g.pending) {
+		t.Fatal("key handoff treated as termination")
 	}
 }

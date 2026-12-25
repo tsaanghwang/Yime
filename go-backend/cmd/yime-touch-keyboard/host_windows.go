@@ -159,9 +159,9 @@ func (a *ui) hostSink(ticket deliveryTicket, generation uint64) {
 }
 func (a *ui) bindHost() error {
 	if a.o.InstalledTSF {
-		// In the installed frontend this button is an explicit acknowledgement,
-		// not a mutation retry. The timer discovers a completely new session.
-		a.resumeAutoFocus()
+		if a.host.blocked {
+			return errors.New(autoFocusReviewMessage)
+		}
 		return nil
 	}
 	// No queued focus notification from the old epoch may be accepted as new.

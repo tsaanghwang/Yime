@@ -243,9 +243,7 @@ func TestAutoFocusUnknownSurvivesSwitchSuspendAndAutomaticDiscovery(t *testing.T
 		t.Fatal("automatic bind cleared review")
 	}
 	next = second
-	if err := a.bindHost(); err != nil {
-		t.Fatal(err)
-	} // Explicit user acknowledgement only.
+	simulateReviewedCompletion(t, a)
 	settleAutoUI(t, a, now.Add(5*time.Second), func() bool { return a.tsf == second })
 	a.up(1, x, y)
 	_, edits, _ = second.counts()
@@ -289,9 +287,7 @@ func TestAutoFocusBackspaceThenUnknownNeverReplaysAndFreshInputResumes(t *testin
 	if a.tsf == second || !a.host.blocked {
 		t.Fatal("automatic polling cleared uncertainty")
 	}
-	if err := a.bindHost(); err != nil {
-		t.Fatal(err)
-	}
+	simulateReviewedCompletion(t, a)
 	settleAutoUI(t, a, now.Add(2*time.Second), func() bool { return a.tsf == second })
 	if _, edits, _ := second.counts(); edits != 0 || a.host.blocked {
 		t.Fatal("review replayed a Backspace")
@@ -367,7 +363,8 @@ func TestAutoFocusSettingsModeChoiceSurvivesPausedSession(t *testing.T) {
 					if !a.host.blocked || a.tsf != nil || dials != 1 {
 						t.Fatal("mode preference cleared unknown-result lock")
 					}
-					tapTouchControl(t, a, "reset") // Explicit review acknowledgement.
+					tapTouchControl(t, a, "reset")
+					simulateReviewedCompletion(t, a)
 				}
 				settleAutoUI(t, a, now.Add(4*time.Second), func() bool { return a.tsf == second })
 				if a.preview == old || a.preview.mode != mode || a.preview.fault || a.preview.snapshot.State.RawInput != "" || a.host.blocked {

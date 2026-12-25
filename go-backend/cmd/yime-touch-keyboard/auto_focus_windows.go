@@ -8,7 +8,7 @@ import (
 )
 
 const autoFocusTimer = 0x18F0
-const autoFocusReviewMessage = "上次提交结果未确认；请先核对正文，再点“核对后继续”。旧提交不会补发"
+const autoFocusReviewMessage = "上次提交结果未确认；请检查原应用，旧操作不会重发"
 
 func (a *ui) autoFocusAllowed() bool {
 	if a.follow == nil || a.follow.stopped || a.autoMinimized || a.touchHelpOpen || a.touchSettingsOpen || a.calibrationOpen || a.diagnosticOpen {
@@ -37,14 +37,16 @@ func (a *ui) stopAutoFocus() {
 	}
 }
 
-func (a *ui) resumeAutoFocus() {
+func (a *ui) resumeAutoFocus(event *reviewEvent) {
 	if a.follow == nil || a.follow.stopped || a.hostBusy {
+		return
+	}
+	if !a.host.acknowledge(event) {
 		return
 	}
 	a.loseHostFocus("已结束旧会话；等待当前正文，旧提交不会补发")
 	a.traceUI("acknowledge")
-	a.host.blocked = false // Explicit acknowledgement, never an edit or replay.
-	a.host.reviewTarget = hostTarget{}
+
 	a.review = fourReview{}
 	a.status = "已核对；等待当前正文，只接受新的输入"
 	a.touchMessage = ""
@@ -230,7 +232,10 @@ func (a *ui) recordAutoFocusDiagnostic(target hostTarget, stage string, err erro
 // can never authorize a new edit while the shared delivery gate is blocked.
 // The original target is retained until an explicit acknowledgement.
 type fourReview struct {
-	ok, pressed            bool
+	ok, pressed, hide      bool
+	event                  *reviewEvent
+	fingers                map[uint32]bool
+	held                   map[uint32]bool
 	gen, epoch, contactGen uint64
 	target                 hostTarget
 	id                     uint32
@@ -240,39 +245,45 @@ type fourReview struct {
 func (a *ui) reviewing() bool {
 	return a.o.InstalledTSF && a.nativeCN != nil && a.nativeCN.four != nil && a.host != nil && a.host.blocked
 }
-func (a *ui) closedOrigin() bool {
-	if !a.reviewing() || a.h == 0 {
-		return false
-	}
-	origin := a.host.reviewTarget
-	if origin.Window == 0 || origin == a.review.target {
-		return false
-	}
-	// A merely hidden or inactive document is not a closed document.
-	w, _, _ := U("IsWindow").Call(origin.Window)
-	f, _, _ := U("IsWindow").Call(origin.Focus)
-	return w == 0 && f == 0
-}
 func (a *ui) reviewReady() bool {
 	r := a.review
-	return a.reviewing() && r.ok && a.follow != nil && a.follow.generation == r.gen && a.autoFocusAllowed() && (r.target == a.host.reviewTarget || a.closedOrigin()) && a.host.current() == r.target
+	return a.reviewing() && r.ok && a.follow != nil && a.follow.generation == r.gen && a.autoFocusAllowed() && r.target.Window != 0 && r.target == a.host.reviewTarget && a.host.current() == r.target
+}
+func (a *ui) canContinue() bool {
+	return a.reviewReady() && a.host.pending != nil && a.host.pending.terminal && !a.host.inFlight
+}
+
+type reviewLayout struct{ panel, title, detail, confirm, hide rect }
+
+func (f *fourBoards) reviewLayout() reviewLayout {
+	w, h := f.dimensions()
+	x, y := (w-9)/2, (h-3)/2
+	return reviewLayout{f.box(x, y, 9, 3), f.box(x, y, 9, 1), f.box(x, y+1, 9, 1), f.box(x, y+2, 4.5, 1), f.box(x+4.5, y+2, 4.5, 1)}
 }
 func (a *ui) reviewDown(id uint32, x, y int32) bool {
 	if !a.reviewing() {
 		return false
 	}
 	r := &a.review
-	if r.pressed {
-		r.pressed = false
-		return true
-	}
-	if inside(r.button, x, y) {
-		if a.reviewReady() && a.nativeCN.four.drag == nil && len(a.nativeCN.contacts) == 0 {
-			r.id, r.pressed, r.epoch, r.contactGen = id, true, a.host.epoch, a.cancelGeneration
+	card := a.nativeCN.four.reviewLayout()
+	if len(r.fingers) > 0 || inside(card.panel, x, y) {
+		if r.fingers == nil {
+			r.fingers = map[uint32]bool{}
 		}
-		return true
-	}
-	if a.nativeCN.four.noBand && inside(a.nativeCN.four.reviewStrip(), x, y) {
+		r.fingers[id] = true
+		if len(r.fingers) != 1 || r.pressed {
+			r.pressed = false
+			return true
+		}
+		r.hide = inside(card.hide, x, y)
+		r.button = card.confirm
+		if r.hide {
+			r.button = card.hide
+		}
+		if inside(r.button, x, y) && (r.hide || (len(r.held) == 1 && a.canContinue())) && a.nativeCN.four.drag == nil && len(a.nativeCN.contacts) == 0 {
+			r.id, r.pressed, r.epoch, r.contactGen = id, true, a.host.epoch, a.cancelGeneration
+			r.event = a.host.pending
+		}
 		return true
 	}
 	if len(a.nativeCN.contacts) == 0 && a.nativeCN.four.drag == nil && a.nativeCN.four.grid == nil && len(a.preview.snapshot.State.Candidates) == 0 {
@@ -286,12 +297,25 @@ func (a *ui) reviewDown(id uint32, x, y int32) bool {
 }
 func (a *ui) reviewUp(id uint32, x, y int32) bool {
 	r := a.review
-	if !r.pressed || id != r.id {
+	if !r.fingers[id] {
 		return false
 	}
+	delete(r.fingers, id)
+	if !r.pressed || id != r.id {
+		return true
+	}
 	a.review.pressed = false
-	if !a.hostBusy && inside(r.button, x, y) && r.epoch == a.host.epoch && r.contactGen == a.cancelGeneration && a.reviewReady() && len(a.nativeCN.contacts) == 0 {
-		a.resumeAutoFocus()
+	card := a.nativeCN.four.reviewLayout()
+	button := card.confirm
+	if r.hide {
+		button = card.hide
+	}
+	if a.reviewing() && !a.hostBusy && button == r.button && inside(button, x, y) && r.epoch == a.host.epoch && r.contactGen == a.cancelGeneration && len(a.nativeCN.contacts) == 0 {
+		if r.hide {
+			a.hideKeyboard(trayUserHidden)
+		} else if len(r.held) == 0 && a.canContinue() {
+			a.resumeAutoFocus(r.event)
+		}
 	}
 	a.invalidate()
 	return true

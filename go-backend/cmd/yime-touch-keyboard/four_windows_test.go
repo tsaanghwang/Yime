@@ -763,8 +763,7 @@ func TestFourReviewAndSettingsShareProtection(t *testing.T) {
 	if a.reviewReady() || a.tsf != nil || !a.host.blocked {
 		t.Fatal("foreign probe unlocked input")
 	}
-	a.review.button = rect{15, 15, 90, 60}
-	gridTap(a, a.review.button)
+	gridTap(a, a.nativeCN.four.reviewLayout().confirm)
 	if !a.host.blocked {
 		t.Fatal("foreign acknowledgement unlocked")
 	}
@@ -796,10 +795,13 @@ func TestFourReviewAndSettingsShareProtection(t *testing.T) {
 	if m.open || !a.host.blocked {
 		t.Fatal("settings return cleared protection")
 	}
-	// Make the button available in the same candidate region used by drawFour.
-	bar := a.nativeCN.four.reviewStrip()
-	bar.L += (bar.R - bar.L) / 2
-	a.review.button = bar
+	bar := a.nativeCN.four.reviewLayout().confirm
+	gridTap(a, bar)
+	if !a.host.blocked {
+		t.Fatal("ready probe treated as terminal")
+	}
+	// Inject terminal evidence for this event only, independent of the probe.
+	a.host.pending.terminal = true
 	x, y := gridCenter(bar)
 	a.down(71, x, y)
 	a.move(71, bar.L-2, y)
@@ -807,7 +809,13 @@ func TestFourReviewAndSettingsShareProtection(t *testing.T) {
 	if !a.host.blocked {
 		t.Fatal("drag into confirmation acknowledged")
 	}
-	a.review.button = bar
+	a.down(72, x, y)
+	a.down(73, x, y)
+	a.up(73, x, y)
+	a.up(72, x, y)
+	if !a.host.blocked {
+		t.Fatal("multitouch confirmed")
+	}
 	gridTap(a, bar)
 	if a.host.blocked || a.host.reviewTarget != (hostTarget{}) {
 		t.Fatal("explicit review did not clear latch")

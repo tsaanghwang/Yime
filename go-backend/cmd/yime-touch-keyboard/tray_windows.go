@@ -16,6 +16,7 @@ const (
 	trayIconID     = 1
 	trayToggle     = 1
 	trayQuit       = 2
+	trayDock       = 3
 	scQuitKeyboard = 0x1ee0 // WM_SYSCOMMAND reserves the low four bits.
 	nimAdd         = 0
 	nimModify      = 1
@@ -213,6 +214,9 @@ func (a *ui) startTray() {
 	// Keep a deliberate way out via the system menu even when Explorer
 	// cannot register a notification icon.
 	if menu, _, _ := U("GetSystemMenu").Call(a.h, 0); menu != 0 {
+		if a.nativeCN != nil && a.nativeCN.four != nil && !a.autoMinimized {
+			U("AppendMenuW").Call(menu, 0, trayDock, ptr(str("停靠到底部中央")))
+		}
 		U("AppendMenuW").Call(menu, 0x800, 0, 0)
 		U("AppendMenuW").Call(menu, 0, scQuitKeyboard, ptr(str("彻底退出触摸键盘")))
 	}
@@ -228,6 +232,12 @@ func (a *ui) trayCommand(id uintptr) {
 			a.showKeyboard()
 		} else {
 			a.hideKeyboard(trayUserHidden)
+		}
+	case trayDock:
+		if a.nativeCN != nil && a.nativeCN.four != nil && !a.autoMinimized && !a.hostBusy {
+			a.cancel()
+			a.nativeCN.four.dock(a.h)
+			a.invalidate()
 		}
 	case trayQuit:
 		U("DestroyWindow").Call(a.h)
@@ -250,7 +260,13 @@ func (a *ui) trayMenu() {
 	if a.autoMinimized {
 		title = "显示触摸键盘"
 	}
+	if a.reviewing() {
+		title += "（待核对）"
+	}
 	U("AppendMenuW").Call(menu, 0, trayToggle, ptr(str(title)))
+	if a.nativeCN != nil && a.nativeCN.four != nil && !a.autoMinimized {
+		U("AppendMenuW").Call(menu, 0, trayDock, ptr(str("停靠到底部中央")))
+	}
 	U("AppendMenuW").Call(menu, 0x800, 0, 0)
 	U("AppendMenuW").Call(menu, 0, trayQuit, ptr(str("彻底退出触摸键盘")))
 	var p point

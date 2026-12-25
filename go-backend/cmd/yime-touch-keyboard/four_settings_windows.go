@@ -228,7 +228,7 @@ func (a *ui) fourPrefDraw(dc uintptr, b rect) {
 			line(fmt.Sprintf("参考长度 %d mm", n), 54)
 			line("尺寸设置 → 物理校准", 66)
 		case 2:
-			tips := [][]string{{"核对与恢复", "先检查原文档，再确认并继续", "切换文档时设置只读，不补发"}, {"字形与编号", "没有配套字形时保留编号", "只改键帽，编码不变"}, {"尺寸设置", "用直尺量取 100 mm 参考线", "实测修正标尺，缩放只改键盘"}}
+			tips := [][]string{{"核对与恢复", "检查原应用，旧操作不会重发", "未证实终止时只能收起或退出"}, {"字形与编号", "没有配套字形时保留编号", "只改键帽，编码不变"}, {"尺寸设置", "用直尺量取 100 mm 参考线", "实测修正标尺，缩放只改键盘"}}
 			for j, s := range tips[m.tip] {
 				line(s, 38+int32(j)*13)
 			}
@@ -300,7 +300,7 @@ func (a *ui) fourPrefDraw(dc uintptr, b rect) {
 		}
 		if i == 0 {
 			c = 0x325275
-		} else if !can && m.page != 2 {
+		} else if !can && m.page != 2 && m.cmd(i) != "quiet" {
 			t = muted
 			c = panel
 			if active[i] {
@@ -340,7 +340,7 @@ func (a *ui) fourPrefDown(id uint32, x, y int32) {
 			if k == "" {
 				return
 			}
-			if i != 0 && (i < 10 || i >= 14) && m.page != 2 && !(m.page == 3 && i <= 3) && k != "developer" && k != "exitdev" && k != "ref" && k != "measure:cancel" && !a.fourPrefAllowed() {
+			if i != 0 && (i < 10 || i >= 14) && m.page != 2 && !(m.page == 3 && i <= 3) && k != "quiet" && k != "developer" && k != "exitdev" && k != "ref" && k != "measure:cancel" && !a.fourPrefAllowed() {
 				return
 			}
 			m.id = id
@@ -409,7 +409,7 @@ func (a *ui) fourPrefUp(id uint32, x, y int32) {
 		m.developer = k == "developer"
 		return
 	}
-	if !a.fourPrefAllowed() && k != "measure:cancel" {
+	if !a.fourPrefAllowed() && k != "quiet" && k != "measure:cancel" {
 		return
 	}
 	if k == "quiet" {

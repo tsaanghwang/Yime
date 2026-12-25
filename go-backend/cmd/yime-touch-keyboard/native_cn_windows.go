@@ -727,9 +727,7 @@ func (a *ui) nativeAction(action nativeCNAction, stamp previewStamp) error {
 				return a.rebindOwnDemo()
 			}
 			if a.o.InstalledTSF && a.host != nil && a.host.blocked {
-				if !a.reviewing() {
-					a.resumeAutoFocus()
-				}
+
 				return nil
 			}
 			if a.h != 0 {

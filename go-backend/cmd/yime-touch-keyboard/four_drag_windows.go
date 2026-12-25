@@ -38,6 +38,10 @@ func (f *fourBoards) finishBand(hwnd uintptr, now time.Time) {
 		f.lastTap = fourTap{d.started, d.anchor, d.id == 0}
 		return
 	}
+	f.dock(hwnd)
+}
+
+func (f *fourBoards) dock(hwnd uintptr) {
 	var r rect
 	if ok, _, _ := U("GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&r))); ok == 0 {
 		return

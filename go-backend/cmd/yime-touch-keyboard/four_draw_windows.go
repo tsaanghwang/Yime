@@ -79,28 +79,6 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 		if a.touchMessage != "" {
 			msg = a.touchMessage
 		}
-		if a.host != nil && a.host.blocked {
-
-			msg = a.host.lastAction + " 待核对 · 检查连接中"
-			btn := rect{header.R - header.B - int32(3.4*f.unitX), 0, header.R - header.B, header.B}
-			a.review.button = btn
-			tag.R = btn.L
-			color := uint32(0x465255)
-			label := "确认并继续"
-			if a.reviewReady() && a.closedOrigin() {
-				msg = "原窗口已关闭"
-				label = "确认旧文档"
-				color = 0xa64510
-			} else if a.reviewReady() {
-				msg = a.host.lastAction + " 未确认 · 请核对正文"
-				color = 0xa64510
-			} else if a.review.ok {
-				msg = "待核对 · 请回原文档"
-			}
-			fill(dc, btn, nativeBGR(color))
-			nativeDrawCaption(dc, label, btn, 0xffffff, fonts.control, fonts.top)
-
-		}
 		nativeDrawCaption(dc, fourModeNames[a.previewMode()]+" · "+msg, tag, 0xf2f6f8, fonts.center, fonts.control)
 	}
 	if f.mode != wide56 && state.RawInput == "" {
@@ -262,7 +240,7 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 			drawCandidateToggle(dc, b, grid != nil)
 		}
 	}
-	if grid != nil {
+	if grid != nil && !a.reviewing() {
 		a.drawGrid(dc, grid)
 		return
 	}
@@ -295,25 +273,22 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 			nativeDrawCaption(dc, item.Value, b, 0xffffff, fonts.center, fonts.control)
 		}
 	}
-	if f.noBand && a.reviewing() {
-		bar := f.reviewStrip()
-		btn := bar
-		btn.L = bar.R - (bar.R-bar.L)/2
-		bar.R = btn.L
-		a.review.button = btn
-		msg, action, color := a.host.lastAction+" 待核对 · 请回原文档", "确认并继续", uint32(0x465255)
-		if a.reviewReady() {
-			color = 0xa64510
-			msg = a.host.lastAction + " 未确认 · 请核对正文"
-			if a.closedOrigin() {
-				msg = "原窗口已关闭"
-				action = "确认旧文档"
-			}
+	if a.reviewing() {
+		c := f.reviewLayout()
+		fill(dc, c.panel, nativeBGR(0x1c282b))
+		nativeDrawCaption(dc, "上次操作结果不明，已暂停输入", c.title, 0xffd9a5, fonts.control, fonts.top)
+		detail := a.host.lastAction + " · 请检查原应用，不会重发"
+		label, color := "未证实终止", uint32(0x465255)
+		if a.canContinue() {
+			label, color = "已核对，继续", 0xa64510
+		} else if a.host.pending != nil && a.host.pending.terminal {
+			label = "请回原文档"
 		}
-		fill(dc, bar, nativeBGR(0x1c282b))
-		fill(dc, btn, nativeBGR(color))
-		nativeDrawCaption(dc, msg, bar, 0xffd9a5, fonts.control, fonts.top)
-		nativeDrawCaption(dc, action, btn, 0xffffff, fonts.control, fonts.top)
+		fill(dc, c.confirm, nativeBGR(color))
+		fill(dc, c.hide, nativeBGR(0x17695f))
+		nativeDrawCaption(dc, detail, c.detail, 0xffffff, fonts.control, fonts.top)
+		nativeDrawCaption(dc, label, c.confirm, 0xffffff, fonts.control, fonts.top)
+		nativeDrawCaption(dc, "暂不处理，收起", c.hide, 0xffffff, fonts.control, fonts.top)
 	} else if f.noBand && a.o.InstalledTSF && (p.fault || a.tsf == nil) {
 		// Retiring the diagnostic band never conceals a disconnected state.
 		bar := f.reviewStrip()
