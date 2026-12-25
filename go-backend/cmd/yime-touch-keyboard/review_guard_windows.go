@@ -162,8 +162,11 @@ func runGuard(dir string, g *deliveryGate) func() {
 	case settledRecord:
 		g.store = d
 	case pendingRecord:
+		// No recovery ID or document identity. Never arm a new store,
+		// create a synthetic receipt or let a later bind clear this latch.
+		g.legacyPending = true
 		g.pause(false)
-		g.lastAction = "上次交付未结算"
+		g.lastAction = "旧版记录无编号，迁移已阻止"
 	default:
 		// Includes YIME1-D: the old process marker cannot exclude an outstanding edit.
 		fail()

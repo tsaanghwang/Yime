@@ -67,6 +67,9 @@ func (a *ui) initHost() {
 		a.host.send = a.sendInstalledEdit
 		trace := a.edits.trace
 		a.follow = newFocusFollower(func(t hostTarget) (frontendSession, error) {
+			if traySurface(t.Window) {
+				return nil, errors.New("等待当前正文，忽略托盘窗口")
+			}
 			client, err := tsffrontend.DialWithTrace(t.Process, t.Thread, uint64(t.Window), uint64(t.Focus), trace)
 			if err != nil {
 				return nil, err

@@ -5,6 +5,8 @@ package main
 import (
 	"errors"
 	tk "github.com/tsaanghwang/Yime/go-backend/internal/touchkeyboard"
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -48,6 +50,52 @@ func (s *terminalFixture) VerifyTerminal(id string) error {
 	}
 	return nil
 }
+func TestCandidate31TrayUsesFreshTarget(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	old, fresh := &autoUITestSession{}, &autoUITestSession{}
+	seen := make(chan hostTarget, 3)
+	dst := hostTarget{Window: 21, Focus: 22, Process: 23, Thread: 24}
+	a, cur := autoUIFixture(t, func(got hostTarget) (frontendSession, error) {
+		seen <- got
+		if got == dst {
+			return fresh, nil
+		}
+		return old, nil
+	})
+	attachFour(t, a)
+	a.o.Preview, a.o.TrayPreview = false, false
+	a.o.NativeCN = true
+	origin := *cur
+	now := time.Now()
+	// A has an outstanding probe when the tray opens. Focus changes to B
+	// during activation, with no foreground notification until the next poll.
+	a.follow.start(now, origin, nil)
+	if <-seen != origin {
+		t.Fatal("wrong original target")
+	}
+	calls := 0
+	a.tray = &keyboardTray{registered: true, version4: true, activate: func() error {
+		calls++
+		*cur = dst
+		return nil
+	}}
+	a.trayCallback(0, trayIconID<<16|0x400)
+	if calls != 1 || a.tsf != nil || a.host.target.Window != 0 || *cur != dst {
+		t.Fatal("cached target restored")
+	}
+	settleAutoUI(t, a, now.Add(time.Second), func() bool { return a.tsf == fresh })
+	if <-seen != dst || a.host.target != dst || calls != 1 {
+		t.Fatal("did not bind only the new foreground")
+	}
+	if _, edits, _ := old.counts(); edits != 0 {
+		t.Fatal("old window edited")
+	}
+	if _, edits, _ := fresh.counts(); edits != 0 {
+		t.Fatal("tray activation sent text")
+	}
+}
+
 func TestCandidate31RestartAndReview(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -63,7 +111,7 @@ func TestCandidate31RestartAndReview(t *testing.T) {
 	}
 	sends := 0
 	a.host.send = func(hostTarget, tk.Output) error { sends++; return errors.New("unknown") }
-	if a.host.deliver(a.host.ticket(), "one", tk.Output{Key: "CtrlV"}) == nil || !a.host.blocked {
+	if a.host.deliver(a.host.ticket(), "one", tk.Output{Text: "字"}) == nil || !a.host.blocked {
 		t.Fatal("unlatched")
 	}
 	id, origin := a.host.recoveryID, *cur
@@ -127,5 +175,44 @@ func TestCandidate31TornSlot(t *testing.T) {
 			t.Fatal(i)
 		}
 		buf[i] ^= 1
+	}
+}
+
+func TestCandidate31LegacyMigration(t *testing.T) {
+	for _, state := range []string{pendingRecord, settledRecord} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, recordFile)
+		if err := os.WriteFile(path, []byte(state), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for run := 0; run < 2; run++ {
+			g, closeGuard := guardedFixture(t, dir)
+			calls := 0
+			g.send = func(hostTarget, tk.Output) error { calls++; return nil }
+			if state == pendingRecord {
+				if !g.legacyPending || !g.blocked || g.store != nil || g.recoveryID != "" {
+					t.Fatal("legacy identity fabricated")
+				}
+				g.pending.terminal = true // unrelated completion cannot authorize migration
+				if g.acknowledge(g.pending) || g.bindAutomatic(g.current()) == nil || g.deliver(g.ticket(), "attempt", tk.Output{Text: "a"}) == nil || calls != 0 {
+					t.Fatal("legacy bypass")
+				}
+			} else if g.blocked || g.deliver(g.ticket(), "new", tk.Output{Text: "a"}) != nil || calls != 1 {
+				t.Fatal("clean first delivery")
+			}
+			closeGuard()
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state == pendingRecord && string(data) != pendingRecord {
+				t.Fatal("old record altered")
+			}
+			if state == settledRecord {
+				if _, id, ok := readSlot(data); !ok || id != "" {
+					t.Fatal("clean conversion")
+				}
+			}
+		}
 	}
 }

@@ -277,12 +277,17 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 		c := f.reviewLayout()
 		fill(dc, c.panel, nativeBGR(0x1c282b))
 		nativeDrawCaption(dc, "上次操作结果不明，已暂停输入", c.title, 0xffd9a5, fonts.control, fonts.top)
-		detail := a.host.lastAction + " · 请检查原应用，不会重发"
+		detail := a.host.lastAction + " · 暂停期间不会重发"
 		label, color := "等待终止证据", uint32(0x465255)
 		if a.host.recoveryID == "" && a.host.pending != nil && !a.host.pending.terminal {
 			label = "无可核验编号"
 		}
 		if a.canContinue() {
+			action := a.host.lastAction
+			if id := a.host.recoveryID; len(id) >= 8 {
+				action += " #" + id[:8]
+			}
+			detail = action + " · 已终止，请核对原文档"
 			label, color = "已核对，继续", 0xa64510
 		} else if a.host.pending != nil && a.host.pending.terminal {
 			label = "请回原文档核对"

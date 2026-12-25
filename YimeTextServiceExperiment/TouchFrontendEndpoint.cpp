@@ -199,34 +199,12 @@ struct Completion {
     HWND root=nullptr, focus=nullptr;
     ComPtr<ITfDocumentMgr> document;
     ComPtr<ITfContext> context;
-    bool terminal=false;
-    ULONG_PTR tag=0;
-    WORD target=0, modifier=0;
-    unsigned returned=0;
-    bool inserted=false, invalid=false;
-    // An observed key press or a deadline is not completion. Require the
-    // entire tagged sequence to have returned from the original window proc.
-    void returnedMessage(HWND hwnd, UINT msg, WPARAM vk, ULONG_PTR extra) noexcept {
-        if (!tag || extra!=tag || invalid || (msg!=WM_KEYDOWN && msg!=WM_KEYUP)) return;
-        const unsigned total=modifier?4:2;
-        const auto expected=modifier && (returned==0 || returned==3)?modifier:target;
-        if (hwnd!=focus || vk!=expected || returned>=total ||
-            (msg==WM_KEYDOWN)!=(returned<total/2)) {invalid=true;return;}
-        ++returned;
-    }
-    bool finished() const noexcept {
-        return tag ? inserted && !invalid && returned==(modifier?4u:2u) : terminal;
-    }
+    // Only the original request can record a final outcome. A queued key may
+    // outlive all its window procedures (for example an asynchronous paste).
+    enum class Evidence { None, BeforeDispatch, ZeroInserted, AppliedTSF };
+    Evidence evidence=Evidence::None;
+    bool finished() const noexcept { return evidence!=Evidence::None; }
 };
-thread_local Completion* watchingCompletion=nullptr;
-LRESULT CALLBACK observeReturned(int code, WPARAM w, LPARAM l) noexcept {
-    if (code==HC_ACTION && l && watchingCompletion) {
-        const auto& m=*reinterpret_cast<const CWPRETSTRUCT*>(l);
-        watchingCompletion->returnedMessage(m.hwnd,m.message,m.wParam,
-            static_cast<ULONG_PTR>(GetMessageExtraInfo()));
-    }
-    return CallNextHookEx(nullptr,code,w,l);
-}
 struct Lease {
     std::shared_ptr<Completion> completion;
     WCHAR closing = 0;
@@ -691,9 +669,10 @@ public:
         // This check is deliberately inside the actual edit callback.
         if (lease_->valid(diagnostic)) { lease_->attempted = true; hr = apply(cookie); }
         lease_->outcome = hr; lease_->completed = true;
-        // The exact TSF callback finished, even if its result is unknown.
-        // A new request cannot inherit this proof.
-        if (completion_) completion_->terminal=true;
+        // Only a completed, successful native TSF write supplies this proof.
+        // A failed/partial callback might still have affected the document.
+        if (completion_ && lease_->attempted && hr==S_OK)
+            completion_->evidence=Completion::Evidence::AppliedTSF;
         observe(diagnostic, {td::Stage::Complete, hr, true, 0, 0, 0, 0, lease_->attempted, lease_->completed});
         return hr;
     }
@@ -877,30 +856,13 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
     HostKeyPlatform keys;
     HostKey hostKey;
     HHOOK pressObserver = nullptr;
-    HHOOK returnObserver = nullptr;
     std::shared_ptr<Completion> receipt;
-    void stopWatching() noexcept {
-        if (watchingCompletion==receipt.get()) watchingCompletion=nullptr;
-        if (returnObserver) { UnhookWindowsHookEx(returnObserver); returnObserver=nullptr; }
-    }
     void remember(const std::string& id, const std::shared_ptr<Lease>& original) {
-        // Preserve observations across a pipe timeout. Only a new mutation
-        // supersedes the last operation. Reuse the thread-local observer.
-        if (watchingCompletion==receipt.get()) watchingCompletion=nullptr;
         auto r=std::make_shared<Completion>();
         r->id=id; r->root=original->window; r->focus=original->focus;
         r->document=original->document; r->context=original->context;
         receipt=r;
         original->completion=r;
-    }
-    void watch(const std::shared_ptr<Completion>& r,ULONG_PTR tag,WORD vk,WORD modifier) {
-        if (!r) return;
-        r->tag=tag; r->target=vk; r->modifier=modifier;
-#ifdef YIME_TOUCH_FRONTEND_MEMORY_TEST
-        if (memoryOnly) return;
-#endif
-        if (!returnObserver) returnObserver=SetWindowsHookExW(WH_CALLWNDPROCRET,observeReturned,nullptr,GetCurrentThreadId());
-        if (returnObserver) watchingCompletion=r.get();
     }
     uint32_t hostKeySerial = 0;
     ComPtr<ITfThreadMgr> manager;
@@ -954,7 +916,6 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         YimeModuleAddRef();
     }
     ~Impl() {
-        stopWatching();
         eligibility->alive = false;
         invalidate(); closePipe();
         if (window) {
@@ -1142,11 +1103,6 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         else { require(GetLastError() == ERROR_IO_PENDING); pending = true; }
     }
     void reply(bool ok, const char* outcome, const char* reason = nullptr) {
-        if (receipt && lease && receipt==lease->completion && !receipt->tag && !receipt->terminal) {
-            const std::string_view result(outcome);
-            if (result=="key-not-sent" || result=="key-modifier-held" || result=="hold-stopped" ||
-                result=="key-rejected" || result=="edit-not-sent") receipt->terminal=true;
-        }
         json response{{"version", 2}, {"sequence", sequence}, {"ok", ok}, {"outcome", outcome}, {"retryAllowed", false},
             {"activationId", identity.activationId}, {"generation", identity.generation}};
         if (reason) response["reason"] = reason;
@@ -1224,7 +1180,7 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
                 saved->root==requestLease->window && saved->focus==requestLease->focus &&
                 saved->document.Get()==requestLease->document.Get() &&
                 saved->context.Get()==requestLease->context.Get()) {
-                const auto proof="terminal-"+saved->id;
+                const auto proof="final-v2-"+saved->id;
                 reply(true,proof.c_str());
             } else reply(false,"unverified");
             return;
@@ -1254,9 +1210,9 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             if (requestLease && !rid.empty()) {
                 remember(rid,requestLease);
                 if (lease!=requestLease) return;
-                if (why) receipt->terminal=true;
+                if (why) receipt->evidence=Completion::Evidence::BeforeDispatch;
             } else {
-                stopWatching(); receipt.reset();
+                receipt.reset();
                 if (requestLease) requestLease->completion.reset();
             }
         }
@@ -1270,6 +1226,11 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             const Shortcut chord = shortcutFor(name);
             const WORD vk = chord.target ? chord.target : hostKeyCode(name);
             require(vk != 0);
+            auto rejectBeforeSend = [&](bool ok, const char* outcome, const char* cause=nullptr) {
+                if (requestLease->completion)
+                    requestLease->completion->evidence=Completion::Evidence::BeforeDispatch;
+                reply(ok,outcome,cause);
+            };
             HoldContact contact;
             if (q.size() == 9) {
                 require(vk == VK_BACK || vk == VK_DELETE || vk == VK_LEFT || vk == VK_RIGHT ||
@@ -1279,10 +1240,10 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
                 contact = {reinterpret_cast<HWND>(q.at("holdWindow").get<uint64_t>()),
                            q.at("hold").get<uint64_t>(), q.at("holdStart").get<uint64_t>()};
                 require(contact.window && contact.token && contact.started);
-                if (!keys.live(contact, peer, pressObserver)) { reply(true, HoldStopped); return; }
+                if (!keys.live(contact, peer, pressObserver)) { rejectBeforeSend(true, HoldStopped); return; }
             }
             if (keys.modifierHeld() || (chord.modifier && keys.targetDown(vk))) {
-                reply(true, HostKeyModifier); return;
+                rejectBeforeSend(true, HostKeyModifier); return;
             }
             hostKey = HostKey{};
 #ifndef YIME_TOUCH_FRONTEND_MEMORY_TEST
@@ -1292,9 +1253,9 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
                 const auto reason=requestLease->rejection();
                 if (lease!=requestLease || phase!=Phase::Reading) return;
                 if (reason || !requestLease->active || identity.rejection(q)) {
-                    closeAfterWrite=true; reply(false,"key-rejected","lease-inactive"); return;
+                    closeAfterWrite=true; rejectBeforeSend(false,"key-rejected","lease-inactive"); return;
                 }
-                if (keys.modifierHeld() || keys.targetDown(vk)) { reply(true,HostKeyModifier); return; }
+                if (keys.modifierHeld() || keys.targetDown(vk)) { rejectBeforeSend(true,HostKeyModifier); return; }
                 if (ready) hostKey.watch=std::move(watch);
             }
 #endif
@@ -1305,13 +1266,12 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             // The lease was verified just above on this thread. Register, then
             // send at once, so the key waits as briefly as the host allows.
             const auto proof=requestLease->completion;
-            watch(proof,hostKey.tag,vk,chord.modifier);
             hostKey.armed = keys.now();
             phase = Phase::HostKey;
             const ULONG_PTR tag = hostKey.tag;
             if (chord.modifier) {
                 const UINT inserted = sendShortcut(chord, tag, keys.insert);
-                if (proof) { proof->inserted=inserted==4; if (!inserted) {proof->tag=0;proof->terminal=true;} }
+                if (proof && inserted==0) proof->evidence=Completion::Evidence::ZeroInserted;
                 if (hostKey.tag!=tag) return;
                 if (inserted == 4) { hostKey.trace.inserted=true; return; }
                 hostKey = HostKey{};
@@ -1319,7 +1279,7 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
                 closeAfterWrite = true; reply(false, "unknown"); return;
             }
             const UINT inserted = keys.send(vk, tag, false);
-            if (proof) { proof->inserted=inserted==2; if (!inserted) {proof->tag=0;proof->terminal=true;} }
+            if (proof && inserted==0) proof->evidence=Completion::Evidence::ZeroInserted;
             if (inserted == 2) return;
             hostKey = HostKey{};
             if (inserted == 0) { reply(true, "key-not-sent"); return; }

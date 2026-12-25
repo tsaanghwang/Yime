@@ -12,10 +12,14 @@ import (
 	"github.com/tsaanghwang/Yime/go-backend/internal/installed18uidentity"
 )
 
-func shellForeground() bool {
-	h, _, _ := U("GetForegroundWindow").Call()
+// Explorer can still own foreground at notification time. Wait for the
+// normal fresh TSF bind in a real editor. Never reactivate a prior window.
+func traySurface(h uintptr) bool {
 	var name [128]uint16
 	n, _, _ := U("GetClassNameW").Call(h, uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
+	if n == 0 {
+		return true
+	}
 	switch syscall.UTF16ToString(name[:n]) {
 	case "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland":
 		return true
@@ -28,7 +32,7 @@ func shellForeground() bool {
 func (a *ui) onTraySelect() {
 	t := a.tray
 	if t.activate == nil || !a.o.InstalledTSF || a.follow == nil || a.host == nil || a.hostBusy || t.preview56 ||
-		(!a.autoMinimized && (a.tsf != nil || a.host.blocked)) {
+		(!a.autoMinimized && (a.host.blocked || (a.tsf != nil && a.host.valid(a.host.ticket())))) {
 		if !a.hostBusy {
 			a.trayCommand(trayToggle)
 		}
@@ -38,18 +42,11 @@ func (a *ui) onTraySelect() {
 	defer func() { a.hostBusy = false }()
 	a.loseHostFocus("正在启用音元，等待当前正文")
 	a.showKeyboard()
-	// Explorer may still own foreground during NIN_SELECT. Return only to the
-	// immediately preceding verified window, never send to the remembered HWND.
-	prior := t.lastBody
-	if prior.Window != 0 && prior.Focus != 0 && shellForeground() {
-		var pid uint32
-		thread, _, _ := U("GetWindowThreadProcessId").Call(prior.Focus, uintptr(unsafe.Pointer(&pid)))
-		root, _, _ := U("GetAncestor").Call(prior.Focus, 2)
-		if prior.Thread == uint32(thread) && prior.Process == pid && root == prior.Window && shellForeground() {
-			U("SetForegroundWindow").Call(prior.Window)
-		}
-	}
+	// No cached HWND, focus restoration, or delivery here. The normal
+	// follower re-reads the live foreground after the COM call returns.
 	err := t.activate()
+	// COM can pump messages. Revoke any pre-selection discovery result.
+	a.follow.revoke()
 	t.activationFailed = err != nil
 	if err != nil {
 		a.status = err.Error()

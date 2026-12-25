@@ -4,7 +4,7 @@ import "testing"
 
 func TestRecoveryOneMutationAndExactProof(t *testing.T) {
 	const id = "abcdef0123456789abcdef0123456789"
-	for _, mode := range []string{"ok", "unknown", "wrong", "stale", "retry", "bad-generation", "lost"} {
+	for _, mode := range []string{"ok", "old-window-proof", "unknown", "wrong", "stale", "retry", "bad-generation", "lost"} {
 		tr := &fakeTransport{}
 		c, err := Bind(tr, 17, 18)
 		if err != nil || c.ArmRecovery("") == nil || c.ArmRecovery(id) != nil || c.ArmRecovery(id) == nil {
@@ -17,12 +17,14 @@ func TestRecoveryOneMutationAndExactProof(t *testing.T) {
 			t.Fatal("not single use")
 		}
 		tr.mutate = func(r map[string]any) {
-			r["outcome"] = "terminal-" + id
+			r["outcome"] = "final-v2-" + id
 			switch mode {
+			case "old-window-proof":
+				r["outcome"] = "terminal-" + id
 			case "unknown":
 				r["outcome"] = "unverified"
 			case "wrong":
-				r["outcome"] = "terminal-00112233445566778899aabbccddeeff"
+				r["outcome"] = "final-v2-00112233445566778899aabbccddeeff"
 			case "stale":
 				r["activationId"] = "stale-session"
 			case "retry":

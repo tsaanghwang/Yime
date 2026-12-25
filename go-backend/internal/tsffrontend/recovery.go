@@ -27,5 +27,5 @@ func (c *Client) VerifyTerminal(id string) error {
 	if !validRecoveryID(id) {
 		return errors.New("missing recovery identity")
 	}
-	return c.call("terminal", nil, "terminal-"+id, 0)
+	return c.call("terminal", nil, "final-v2-"+id, 0)
 }

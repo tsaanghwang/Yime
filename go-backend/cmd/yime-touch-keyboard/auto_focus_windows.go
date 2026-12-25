@@ -41,6 +41,9 @@ func (a *ui) resumeAutoFocus(event *reviewEvent) {
 	if a.follow == nil || a.follow.stopped || a.hostBusy {
 		return
 	}
+	if a.host.recoveryID != "" && !a.canContinue() {
+		return
+	}
 	if !a.host.acknowledge(event) {
 		return
 	}
@@ -84,7 +87,7 @@ func (a *ui) pollAutoFocus(now time.Time) {
 			if r.client != nil {
 				go r.client.Close()
 			}
-			a.review.ok = stable && allowed && f.matches(r, current) && r.client != nil && r.err == nil && r.reviewID == a.host.recoveryID && (r.reviewID == "" || current == a.host.reviewTarget)
+			a.review.ok = stable && allowed && a.autoFocusAllowed() && f.matches(r, current) && r.client != nil && r.err == nil && r.reviewID == a.host.recoveryID && (r.reviewID == "" || current == a.host.reviewTarget)
 			a.review.target, a.review.gen = current, f.generation
 			if a.review.ok && r.reviewID != "" && a.host.pending != nil {
 				a.host.pending.terminal = true
@@ -264,7 +267,7 @@ func (a *ui) reviewReady() bool {
 	return a.reviewing() && r.ok && a.follow != nil && a.follow.generation == r.gen && a.autoFocusAllowed() && r.target.Window != 0 && r.target == a.host.reviewTarget && a.host.current() == r.target
 }
 func (a *ui) canContinue() bool {
-	return a.reviewReady() && (a.host.recoveryID == "" || !a.follow.pending) && a.host.pending != nil && a.host.pending.terminal && !a.host.inFlight
+	return a.reviewReady() && !a.host.legacyPending && (a.host.recoveryID == "" || !a.follow.pending) && a.host.pending != nil && a.host.pending.terminal && !a.host.inFlight
 }
 
 type reviewLayout struct{ panel, title, detail, confirm, hide rect }

@@ -645,25 +645,13 @@ void terminalChecks() {
     f.endpoint->tick(); f.expect("applied",true,3);
     auto original=f.m.text;
     f.endpoint->closePipe(); f.sequence=0; f.bind();
-    f.send("terminal"); f.expect(("terminal-"+id).c_str(),true,2);
+    f.send("terminal"); f.expect(("final-v2-"+id).c_str(),true,2);
     check(f.m.text==original,"no replay");
     f.endpoint->receipt->focus=reinterpret_cast<HWND>(66);
     f.send("terminal"); f.expect("unverified",false,3);
     f.endpoint->receipt->focus=reinterpret_cast<HWND>(2);
     f.endpoint->receipt->context.Reset();
     f.send("terminal"); f.expect("unverified",false,4);
-    Completion r; r.tag=91; r.inserted=true; r.target='A'; r.modifier=VK_CONTROL;
-    r.returnedMessage(nullptr,WM_KEYDOWN,VK_CONTROL,92);
-    check(!r.finished() && !r.returned,"foreign event");
-    r.returnedMessage(nullptr,WM_KEYDOWN,VK_CONTROL,91);
-    r.returnedMessage(nullptr,WM_KEYDOWN,'A',91);
-    r.returnedMessage(nullptr,WM_KEYUP,'A',91);
-    check(!r.finished(),"missing release");
-    r.returnedMessage(nullptr,WM_KEYUP,VK_CONTROL,91);
-    check(r.finished(),"matched dispatch completed");
-    r.inserted=false; check(!r.finished(),"partial insertion");
-    r.inserted=true; r.returnedMessage(nullptr,WM_KEYUP,VK_CONTROL,91);
-    check(!r.finished(),"ambiguous duplicate");
 }
 void singleParagraphEnter() {
     const json enter{{"text",""},{"key","Enter"},{"extend",false}};
@@ -1313,6 +1301,43 @@ struct KeyFixture : DispatcherFixture {
         return m.text==L"keep" && m.writeCalls==0 && m.selections==0 && context.requestCalls==0 && !context.pending;
     }
 };
+// The host accepts all four messages, posts the actual command to its own
+// queue, then returns. A reconnect in that gap must not enable confirmation.
+void delayedApplicationCommandIsNotTerminal() {
+    const std::string id="0123456789abcdef0123456789abcdef";
+    KeyFixture f;
+    f.send("key",{{"key","CtrlV"},{"recoveryId",id}});
+    check(keyWorld.chord.size()==4,"complete chord inserted");
+    bool queued=false;
+    unsigned returned=0;
+    auto windowProc=[&](WORD vk,bool down) {
+        if (vk=='V' && down) queued=true;
+        ++returned;
+    };
+    for (const auto& e:keyWorld.chord) {
+        const bool down=(e.ki.dwFlags & KEYEVENTF_KEYUP)==0;
+        if(e.ki.wVk==VK_CONTROL) keyWorld.active=down ? VK_CONTROL : 0;
+        check(!f.take(e.ki.wVk,down),"message not vetoed");
+        windowProc(e.ki.wVk,down);
+    }
+    f.endpoint->tick(); f.expect("delivered",true,2);
+    // Simulate the client losing the reply, closing and binding again.
+    f.endpoint->closePipe(); f.sequence=0; f.bind();
+    check(returned==4 && queued && f.m.text==L"keep","command still pending after all returns");
+    f.send("terminal"); f.expect("unverified",false,2);
+    if(queued) {f.m.text+=L"late";queued=false;}
+    check(f.m.text==L"keeplate","application changed after message return");
+    f.send("terminal"); f.expect("unverified",false,3);
+    check(keyWorld.chord.size()==4,"no replay");
+    for (UINT n=0;n<4;++n) {
+        KeyFixture other; keyWorld.count=n;
+        other.send("key",{{"key","CtrlV"},{"recoveryId",id}});
+        other.endpoint->closePipe(); other.sequence=0; other.bind();
+        other.send("terminal");
+        if (n==0) other.expect(("final-v2-"+id).c_str(),true,2);
+        else other.expect("unverified",false,2);
+    }
+}
 void heldKeysRequireLiveContact() {
     check(interruptsHold(WM_POINTERDOWN) && interruptsHold(WM_TOUCH) && interruptsHold(WM_LBUTTONDOWN) &&
           !interruptsHold(WM_KEYDOWN) && !interruptsHold(WM_MOUSEMOVE), "only a host pointer action interrupts");
@@ -1650,7 +1675,7 @@ int main() {
         diagnosticsAreOptionalAndContentFree();diagnosticsDescribeLimitedRanges();
         focusedChildLease();failures();reentrantRevocation();readonlyStatusAndEpochs();
         eligibilityRevokesDelayedEdits();newBindingDoesNotReviveOldCallback();selectionReadReentrancy();continuousConfirmedText();
-        terminalChecks();singleParagraphEnter();dispatcherRequestCompletionPaths();requestReturnReentrancyKeepsOriginalLease();
+        terminalChecks();delayedApplicationCommandIsNotTerminal();singleParagraphEnter();dispatcherRequestCompletionPaths();requestReturnReentrancyKeepsOriginalLease();
         statusQueryReentrancyKeepsOriginalObservation();bindingQueryOutputsCannotTargetReentrantBinding();
         dispatcherDeleteFailuresStayUnknown();dispatcherDeleteReadbackAndRecovery();
         navigationDiagnostics();dispatcherDiagnosticsPreserveV2();requestDiagnosticsDistinguishSessionResultAvailability();

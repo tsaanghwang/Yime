@@ -11,6 +11,45 @@ function Wait-SetupExit([Diagnostics.Process]$Process){
     if($null -eq $code){throw 'Elevated setup exited without a readable exit code'}
     return [int]$code
 }
+# This gate only inspects existing files. No synthesis of a legacy ticket,
+# reset, deletion, recreation, downgrade, or inferred host completion.
+function Open-DeliveryMigrationGuard([string]$Directory){
+    $held=[Collections.Generic.List[IO.FileStream]]::new()
+    try{
+        $directory=Assert-PlainPath $Directory
+        foreach($name in @('touch-running.v2','touch-delivery.v1')){
+            $file=Assert-PlainPath (Join-Path $directory $name)
+            try{
+                $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+            }catch [IO.DirectoryNotFoundException]{continue}
+            catch [IO.FileNotFoundException]{continue}
+            catch {throw 'Delivery state is busy or unreadable. Keep the original installation and records.'}
+            $held.Add($stream)
+            if($name -eq 'touch-running.v2'){continue}
+            if($stream.Length -ne 7 -and $stream.Length -ne 79){throw 'Invalid delivery record. Migration blocked.'}
+            $bytes=[byte[]]::new([int]$stream.Length)
+            if($stream.Read($bytes,0,$bytes.Length) -ne $bytes.Length){throw 'Incomplete delivery record.'}
+            $header=[Text.Encoding]::ASCII.GetString($bytes,0,7)
+            if($bytes.Length -eq 7 -and $header -ceq 'YIME1-C'){continue}
+            if($bytes.Length -eq 7 -and $header -ceq 'YIME2-P'){
+                throw 'test.30: pending operation without verifiable identity. Migration blocked. Preserve the original state.'
+            }
+            # Compare the complete canonical settled slot, including checksum.
+            $clear=[byte[]]::new(79)
+            [Text.Encoding]::ASCII.GetBytes('YIME3-C').CopyTo($clear,0)
+            $sha=[Security.Cryptography.SHA256]::Create()
+            try{$sha.ComputeHash($clear,0,47).CopyTo($clear,47)}finally{$sha.Dispose()}
+            if([Convert]::ToBase64String($bytes) -cne [Convert]::ToBase64String($clear)){
+                throw 'Pending or invalid delivery record. Migration blocked.'
+            }
+        }
+        return [pscustomobject]@{Handles=$held}
+    }catch{
+        foreach($fileHandle in $held){$fileHandle.Dispose()}
+        throw
+    }
+}
+$migrationGuard=$null
 $administrator=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if(-not $LogId){$LogId=[guid]::NewGuid().ToString('N')}
 $logRoot=Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Yime Setup Logs'
@@ -35,6 +74,16 @@ if($Action -eq 'Check'){Write-Output ('PASS: package files, required binaries an
 $setupShell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if($InitiatingSid -and $InitiatingSid -cne $sid){throw 'Run with the same Windows account that started setup'}
+if($Action -eq 'Install' -and $product.id -eq 'yimecore-18u' -and $package.manifest.version -ceq '0.1.0-18u-test.31'){
+    $stage='read-only delivery migration check'
+    if(-not $env:LOCALAPPDATA){throw 'No local application data path'}
+    $migrationGuard=Open-DeliveryMigrationGuard (Join-Path $env:LOCALAPPDATA 'YimeCore\Delivery')
+    if(-not $administrator){
+        # The same-account elevated process must acquire and re-check for itself.
+        foreach($fileHandle in $migrationGuard.Handles){$fileHandle.Dispose()}
+        $migrationGuard=$null
+    }
+}
 if(-not $administrator){
     $stage='UAC elevation'
     Write-Output ('Elevated setup log: '+(Join-Path $logRoot ($LogId+'.admin.log')))
@@ -263,6 +312,9 @@ $stage='stop selected product background programs'
     Write-Output ('Setup exit code: '+$exitCode)
     exit $exitCode
 }finally{
+    if($null -ne $migrationGuard){
+        foreach($fileHandle in $migrationGuard.Handles){$fileHandle.Dispose()}
+    }
     Stop-Transcript | Out-Null
 }
 

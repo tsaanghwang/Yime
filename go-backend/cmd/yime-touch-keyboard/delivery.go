@@ -35,6 +35,7 @@ type deliveryStore interface {
 }
 
 type deliveryGate struct {
+	legacyPending           bool // No trustworthy origin or operation ID can be reconstructed.
 	store                   deliveryStore
 	recoveryID              string
 	target                  hostTarget
@@ -267,7 +268,7 @@ func (g *deliveryGate) pause(terminal bool) {
 	g.blocked = true
 }
 func (g *deliveryGate) acknowledge(e *reviewEvent) bool {
-	if !g.blocked || g.inFlight || e == nil || e != g.pending || !e.terminal {
+	if g.legacyPending || !g.blocked || g.inFlight || e == nil || e != g.pending || !e.terminal {
 		return false
 	}
 	if g.store != nil {

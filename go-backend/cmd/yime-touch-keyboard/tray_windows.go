@@ -55,7 +55,6 @@ const (
 type keyboardTray struct {
 	activate                   func() error
 	activationFailed           bool
-	lastBody                   hostTarget
 	preview56                  bool
 	icon, reopen               uintptr
 	created                    uint32
