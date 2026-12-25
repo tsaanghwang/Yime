@@ -100,7 +100,8 @@ def native_inputs(tmp, head):
 def compile_all(tmp, head):
     env = build_environment('amd64')
     env.update(GIT_DIR=git('rev-parse', '--absolute-git-dir'), GIT_WORK_TREE=str(ROOT),
-               GOCACHE=str(OUT / 'go-cache'), GOPROXY='off', PYTHONUTF8='1', YIME_TEST_LIVE_TRAY='0')
+               GOCACHE=str(OUT / 'go-cache'), GOPROXY='off', PYTHONUTF8='1', YIME_TEST_LIVE_TRAY='0',
+               YIME_TEST_FOUR_DATA=str(DATA), YIME_TEST_FOUR_RENDER=str(tmp))
     release = native_inputs(tmp, head)
     go = ROOT / 'go-backend'
     print('Synthetic migration fixtures + Go TSF, tray and recovery tests', flush=True)
@@ -113,7 +114,8 @@ def compile_all(tmp, head):
                  './internal/tsffrontend', './cmd/yime-touch-keyboard'], env, go)
     events = [json.loads(line) for line in tests.splitlines()]
     passed = {e['Test'] for e in events if e.get('Test') and e['Action'] == 'pass'}
-    require({'TestReviewInstalledFourNoBand', 'TestFourReviewAndSettingsShareProtection',
+    require({'TestFourGridDictionary', 'TestFourGridRender',
+             'TestReviewInstalledFourNoBand', 'TestFourReviewAndSettingsShareProtection',
              'TestTrayQuickHideBeforeFirstVisit', 'TestTrayFocusDoesNotExpireManualHide',
              'TestGuardCrash', 'TestCandidate31RestartAndReview', 'TestWholeBoardPreDispatchProof',
              'TestLostEditReceiptCannotBeRecoveredByStatus'} <= passed, 'Missing regression coverage')
