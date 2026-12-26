@@ -392,6 +392,7 @@ STDMETHODIMP YimeTextService::ActivateEx(ITfThreadMgr* threadManager, TfClientId
 }
 
 STDMETHODIMP YimeTextService::Deactivate() {
+    ++physicalEpoch_;
 #ifdef YIME_TOUCH_FRONTEND
     delete touchFrontend_; touchFrontend_ = nullptr;
     if (threadManager_ && (threadFocusSinkCookie_ != TF_INVALID_COOKIE || keyTraceSinkCookie_ != TF_INVALID_COOKIE)) {
@@ -513,6 +514,7 @@ STDMETHODIMP YimeTextService::OnSetFocus(BOOL foreground) {
 #endif
     keyEventFocused_ = foreground != FALSE;
     if (!keyEventFocused_) {
+        ++physicalEpoch_;
         shiftTap_.Reset();
         CancelPunctuationPalette(false);
         CancelUnconfirmedComposition();
@@ -550,6 +552,7 @@ STDMETHODIMP YimeTextService::OnKeyTraceUp(WPARAM wParam, LPARAM) {
 #endif
 
 STDMETHODIMP YimeTextService::OnUninitDocumentMgr(ITfDocumentMgr* document) {
+    ++physicalEpoch_;
 #ifdef YIME_TOUCH_FRONTEND
     if (touchFrontend_) touchFrontend_->Invalidate();
 #endif
@@ -574,6 +577,7 @@ STDMETHODIMP YimeTextService::OnUninitDocumentMgr(ITfDocumentMgr* document) {
 }
 
 STDMETHODIMP YimeTextService::OnSetFocus(ITfDocumentMgr* focus, ITfDocumentMgr*) {
+    ++physicalEpoch_;
 #ifdef YIME_TOUCH_FRONTEND
     if (touchFrontend_) touchFrontend_->Invalidate();
 #endif
@@ -595,6 +599,7 @@ STDMETHODIMP YimeTextService::OnSetFocus(ITfDocumentMgr* focus, ITfDocumentMgr*)
 }
 
 STDMETHODIMP YimeTextService::OnPushContext([[maybe_unused]] ITfContext* context) {
+    ++physicalEpoch_;
 #ifdef YIME_TOUCH_FRONTEND
     if (touchFrontend_) touchFrontend_->Invalidate();
 #endif
@@ -605,6 +610,7 @@ STDMETHODIMP YimeTextService::OnPushContext([[maybe_unused]] ITfContext* context
 }
 
 STDMETHODIMP YimeTextService::OnPopContext(ITfContext* context) {
+    ++physicalEpoch_;
 #ifdef YIME_TOUCH_FRONTEND
     if (touchFrontend_) touchFrontend_->Invalidate();
 #endif
@@ -771,10 +777,12 @@ STDMETHODIMP YimeTextService::OnKeyDown(ITfContext* context, WPARAM wParam, LPAR
                                                   experimentSettings_.Get(), &directCommit)) {
             yime::experiment::BrokerUpdate direct;
             direct.commit = std::move(directCommit);
+            yime::experiment::PhysicalEditResult physical;
             const HRESULT edit = yime::experiment::ApplyBrokerUpdateToContext(
                 context, clientId_, static_cast<ITfCompositionSink*>(this), &composition_,
-                &plannedCompositionTermination_, direct, nullptr, nullptr);
-            if (SUCCEEDED(edit)) *eaten = TRUE;
+                &plannedCompositionTermination_, direct, nullptr, nullptr, false, nullptr, nullptr,
+                nullptr, &physicalEpoch_, &physical);
+            if (physical.consume(edit)) *eaten = TRUE;
             return S_OK;
         }
         const bool modeAllows = ShouldHandleCompositionKeys();
@@ -811,9 +819,13 @@ STDMETHODIMP YimeTextService::OnKeyDown(ITfContext* context, WPARAM wParam, LPAR
         }
         RECT compositionRect{};
         bool compositionRectValid = false;
+        yime::experiment::PhysicalEditResult physical;
         const HRESULT edit = yime::experiment::ApplyBrokerUpdateToContext(
             context, clientId_, static_cast<ITfCompositionSink*>(this), &composition_,
-            &plannedCompositionTermination_, renderedUpdate, &compositionRect, &compositionRectValid);
+            &plannedCompositionTermination_, renderedUpdate, &compositionRect, &compositionRectValid,
+            false, nullptr, nullptr, nullptr, &physicalEpoch_, &physical);
+        if (physical.consume(edit)) *eaten = TRUE;
+        if (physical.superseded) return S_OK;
         if (FAILED(edit)) {
             RecordSelectionKeyHostResult(selectionKeyDiagnosticsEnabled_, "down-edit", wParam, shiftDown, controlDown, altDown,
                                          CanAcceptKeys(), experimentSettings_.Get().asciiMode,
@@ -890,6 +902,7 @@ STDMETHODIMP YimeTextService::OnCompositionTerminated(TfEditCookie cookie, ITfCo
         // Our own confirmed commit/cancel already replaced it and must not be
         // erased, and EndComposition must never be called recursively here.
         if (!plannedCompositionTermination_) {
+            ++physicalEpoch_;
             result = yime::experiment::ClearCompositionText(cookie, composition);
         }
         if (focusCancellationPending_ == composition) focusCancellationPending_ = nullptr;
@@ -1141,14 +1154,16 @@ bool YimeTextService::CommitPunctuation(ITfContext* context,
     }
 
     CancelPunctuationPalette(false);
+    yime::experiment::PhysicalEditResult physical;
     const HRESULT edit = yime::experiment::ApplyBrokerUpdateToContext(
         context, clientId_, static_cast<ITfCompositionSink*>(this), &composition_,
         &plannedCompositionTermination_, update, nullptr, nullptr, asynchronous,
-        asynchronous ? AsyncBrokerEditCompletion : nullptr, this);
+        asynchronous ? AsyncBrokerEditCompletion : nullptr, this, nullptr, &physicalEpoch_, &physical);
+    if (physical.superseded) return physical.consume(edit);
     if (FAILED(edit)) {
         if (!frozenCandidateId.empty()) surface_.DisconnectForRecovery();
         EndCandidateUI();
-        return false;
+        return physical.consume(edit);
     }
     if (composition_) RememberCompositionContext(context);
     if (asynchronous) return true;
@@ -1192,10 +1207,12 @@ void YimeTextService::SelectCandidateFromPopup(unsigned ordinal) noexcept {
     if (experimentSettings_.Get().traditionalization) {
         yime::experiment::ApplyTraditionalization(&renderedUpdate);
     }
+    yime::experiment::PhysicalEditResult physical;
     const HRESULT edit = yime::experiment::ApplyBrokerUpdateToContext(
         context, clientId_, static_cast<ITfCompositionSink*>(this), &composition_,
         &plannedCompositionTermination_, renderedUpdate, nullptr, nullptr, true,
-        AsyncBrokerEditCompletion, this);
+        AsyncBrokerEditCompletion, this, nullptr, &physicalEpoch_, &physical);
+    if (physical.superseded) { context->Release(); return; }
     if (FAILED(edit)) {
         surface_.DisconnectForRecovery();
         context->Release();
@@ -1235,10 +1252,12 @@ void YimeTextService::SelectSentenceFromPopup() noexcept {
     if (experimentSettings_.Get().traditionalization) {
         yime::experiment::ApplyTraditionalization(&renderedUpdate);
     }
+    yime::experiment::PhysicalEditResult physical;
     const HRESULT edit = yime::experiment::ApplyBrokerUpdateToContext(
         context, clientId_, static_cast<ITfCompositionSink*>(this), &composition_,
         &plannedCompositionTermination_, renderedUpdate, nullptr, nullptr, true,
-        AsyncBrokerEditCompletion, this);
+        AsyncBrokerEditCompletion, this, nullptr, &physicalEpoch_, &physical);
+    if (physical.superseded) { context->Release(); return; }
     if (FAILED(edit)) {
         surface_.DisconnectForRecovery();
         context->Release();
@@ -1315,10 +1334,12 @@ void YimeTextService::FocusSentenceSegmentFromPopup(int start, int end) noexcept
     if (experimentSettings_.Get().traditionalization) {
         yime::experiment::ApplyTraditionalization(&renderedUpdate);
     }
+    yime::experiment::PhysicalEditResult physical;
     const HRESULT edit = yime::experiment::ApplyBrokerUpdateToContext(
         context, clientId_, static_cast<ITfCompositionSink*>(this), &composition_,
         &plannedCompositionTermination_, renderedUpdate, nullptr, nullptr, true,
-        AsyncBrokerEditCompletion, this);
+        AsyncBrokerEditCompletion, this, nullptr, &physicalEpoch_, &physical);
+    if (physical.superseded) { context->Release(); return; }
     if (FAILED(edit)) {
         surface_.DisconnectForRecovery();
         context->Release();
@@ -1340,10 +1361,12 @@ void YimeTextService::ExpandSentenceSegmentFromPopup(int start, int end) noexcep
     if (experimentSettings_.Get().traditionalization) {
         yime::experiment::ApplyTraditionalization(&renderedUpdate);
     }
+    yime::experiment::PhysicalEditResult physical;
     const HRESULT edit = yime::experiment::ApplyBrokerUpdateToContext(
         context, clientId_, static_cast<ITfCompositionSink*>(this), &composition_,
         &plannedCompositionTermination_, renderedUpdate, nullptr, nullptr, true,
-        AsyncBrokerEditCompletion, this);
+        AsyncBrokerEditCompletion, this, nullptr, &physicalEpoch_, &physical);
+    if (physical.superseded) { context->Release(); return; }
     if (FAILED(edit)) {
         surface_.DisconnectForRecovery();
         context->Release();

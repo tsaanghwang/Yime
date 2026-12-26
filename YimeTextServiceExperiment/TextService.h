@@ -139,6 +139,7 @@ private:
     ITfComposition* composition_ = nullptr;
     ITfContext* compositionContext_ = nullptr;
     ITfDocumentMgr* compositionDocument_ = nullptr;
+    uint64_t physicalEpoch_ = 0;
     bool plannedCompositionTermination_ = false;
     // Borrowed from the pending cancellation edit, which owns an AddRef.
     ITfComposition* focusCancellationPending_ = nullptr;

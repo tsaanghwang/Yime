@@ -362,6 +362,7 @@ func run(o options) error {
 			a.initHost()
 			if o.InstalledTSF && o.fourBoards() {
 				defer installedGuard(a.host)()
+				a.enableGuardedDelivery()
 			}
 			if o.NativeCN && o.InstalledTSF {
 				a.loseHostFocus("Waiting for the dedicated 18u TSF profile in the target document")

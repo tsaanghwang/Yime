@@ -26,6 +26,14 @@ struct IBrokerEditExecutionGuard : IUnknown {
     virtual HRESULT ValidateExecution(ITfContext* context) noexcept = 0;
 };
 
+// Owned by the service (kept alive by the composition sink). Each new
+// broker operation and focus loss revoke all older queued callbacks.
+struct PhysicalEditResult {
+    bool attempted=false;
+    bool superseded=false;
+    bool consume(HRESULT result) const noexcept { return attempted || SUCCEEDED(result); }
+};
+
 HRESULT ApplyBrokerUpdateToContext(ITfContext* context, TfClientId clientId,
                                    ITfCompositionSink* sink, ITfComposition** composition,
                                    bool* plannedTermination, const BrokerUpdate& update,
@@ -34,7 +42,9 @@ HRESULT ApplyBrokerUpdateToContext(ITfContext* context, TfClientId clientId,
                                    bool asynchronous = false,
                                    BrokerEditCompletionHandler completionHandler = nullptr,
                                    void* completionContext = nullptr,
-                                   IBrokerEditExecutionGuard* executionGuard = nullptr) noexcept;
+                                   IBrokerEditExecutionGuard* executionGuard = nullptr,
+                                   uint64_t* epoch = nullptr,
+                                   PhysicalEditResult* physical = nullptr) noexcept;
 
 HRESULT CancelCompositionInContext(ITfContext* context, TfClientId clientId,
                                     ITfCompositionSink* sink, ITfComposition** composition,

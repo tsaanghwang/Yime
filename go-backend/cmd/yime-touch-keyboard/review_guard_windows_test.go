@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	tk "github.com/tsaanghwang/Yime/go-backend/internal/touchkeyboard"
+	"github.com/tsaanghwang/Yime/go-backend/internal/tsffrontend"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -262,5 +263,92 @@ func TestReviewInstalledFourNoBand(t *testing.T) {
 		if !a.reviewing() || a.reviewCaption().ready || !a.host.legacyPending {
 			t.Fatal("tray return lost pause")
 		}
+	}
+}
+
+// Use an isolated real slot. Check the durable pending/settled ordering at
+// the actual dispatch and host release boundaries, not just return values.
+func TestDelivery32OrderAndRefusal(t *testing.T) {
+	const id = "abcdef0123456789abcdef0123456789"
+	for _, mode := range []string{"done", "none", "busy", "lost", "handoff", "release-lost", "flush-failure"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			g, finish := guardedFixture(t, dir)
+			defer finish()
+			d := g.store.(*diskDelivery)
+			reserves, writes, releases := 0, 0, 0
+			g.reserve = func() (string, error) { reserves++; return id, nil }
+			verify := func(expect string) {
+				buf := make([]byte, slotSize)
+				if _, err := d.record.ReadAt(buf, 0); err != nil {
+					t.Fatal(err)
+				}
+				origin, rid, ok := readSlot(buf)
+				if !ok || rid != expect || (expect != "" && origin != g.current()) {
+					t.Fatal("disk order", rid)
+				}
+			}
+			g.send = func(_ hostTarget, o tk.Output) error {
+				verify(id)
+				if o.Text != "字" {
+					t.Fatal("unexpected handoff")
+				}
+				if mode == "none" {
+					return tsffrontend.ErrNotExecuted
+				}
+				if mode == "busy" {
+					return tsffrontend.ErrInTransit
+				}
+				writes++
+				switch mode {
+				case "lost":
+					return errors.New("lost response")
+				case "handoff":
+					return hostActionSettled{&tsffrontend.ActionSettledError{Delivered: true}}
+				case "flush-failure":
+					d.record.Close()
+				}
+				return nil
+			}
+			g.release = func(rid string) error {
+				releases++
+				if rid != id {
+					t.Fatal("wrong settlement")
+				}
+				verify("")
+				if mode == "release-lost" {
+					return errors.New("lost ACK")
+				}
+				return nil
+			}
+			ticket := g.ticket()
+			for _, k := range []string{"Backspace", "CtrlV", "ArrowLeft"} {
+				if g.deliver(ticket, k, tk.Output{Key: k}) != tsffrontend.ErrNoTerminalCapability || reserves != 0 || d.record != nil || g.blocked || !g.valid(ticket) {
+					t.Fatal("application capability refusal")
+				}
+			}
+			err := g.deliver(ticket, "one", tk.Output{Text: "字"})
+			if reserves != 1 || (err == nil) != (mode == "done") || g.deliver(ticket, "one", tk.Output{Text: "字"}) == nil || reserves != 1 {
+				t.Fatal("replayed")
+			}
+			if mode == "done" || mode == "none" || mode == "release-lost" {
+				if g.blocked || releases != 1 {
+					t.Fatal("release")
+				}
+			} else if !g.blocked || g.recoveryID != id || releases != 0 || g.pending.running != (mode == "busy") || g.acknowledge(g.pending) {
+				t.Fatal("pending lost")
+			}
+			if mode == "release-lost" {
+				if g.unreleasedID != id || g.bind(g.current()) != nil {
+					t.Fatal("missing release retry")
+				}
+				if g.deliver(g.ticket(), "new", tk.Output{Text: "字"}) == nil || releases != 2 || reserves != 1 || writes != 1 {
+					t.Fatal("ACK failure repeated mutation")
+				}
+			}
+			if (mode == "none" || mode == "busy") != (writes == 0) || writes > 1 {
+				t.Fatal("write count")
+			}
+		})
 	}
 }

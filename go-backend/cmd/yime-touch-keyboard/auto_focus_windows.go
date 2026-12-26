@@ -3,7 +3,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"github.com/tsaanghwang/Yime/go-backend/internal/tsffrontend"
 	"time"
 )
 
@@ -84,8 +86,8 @@ func (a *ui) pollAutoFocus(now time.Time) {
 		current := a.host.current()
 		adopt := stable && a.autoFocusAllowed() && !a.host.blocked && f.matches(r, current)
 		if a.reviewing() && r.binding {
-			if r.client != nil {
-				go r.client.Close()
+			if a.host.pending != nil && r.reviewID != "" && r.reviewID == a.host.recoveryID {
+				a.host.pending.running = errors.Is(r.err, tsffrontend.ErrInTransit)
 			}
 			a.review.ok = stable && allowed && a.autoFocusAllowed() && f.matches(r, current) && r.client != nil && r.err == nil && r.reviewID == a.host.recoveryID && (r.reviewID == "" || current == a.host.reviewTarget)
 			a.review.target, a.review.gen = current, f.generation
@@ -93,7 +95,18 @@ func (a *ui) pollAutoFocus(now time.Time) {
 				a.host.pending.terminal = true
 				if r.confirm != nil && r.confirm == a.host.pending && a.canContinue() && len(a.review.held) == 0 && len(a.nativeCN.contacts) == 0 {
 					a.resumeAutoFocus(r.confirm)
+					if !a.host.blocked {
+						if c, ok := r.client.(interface{ ReleaseTerminal(string) error }); ok {
+							if c.ReleaseTerminal(r.reviewID) != nil {
+								a.host.unreleasedID, a.host.unreleasedTarget = r.reviewID, r.target
+								a.status = "核对已结算，宿主尚未确认释放；不重发"
+							}
+						}
+					}
 				}
+			}
+			if r.client != nil {
+				go r.client.Close()
 			}
 		} else if r.binding {
 			if !adopt || r.err != nil {

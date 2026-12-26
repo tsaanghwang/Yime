@@ -103,8 +103,8 @@ func TestFourHostKeyOutcomes(t *testing.T) {
 		t.Fatalf("a fresh tap after an undelivered key: %v %q %s", first.keys, first.texts, a.touchMessage)
 	}
 
-	// Delivered, then the target changed. Known outcome, so no review.
-	set(first, &tsffrontend.KeySettledError{Delivered: true})
+	// Only a proven refusal may end the session without review.
+	set(first, &tsffrontend.KeySettledError{NotDispatched: true})
 	next = second
 	tap("Backspace")
 	if a.host.blocked || a.tsf != nil || first.edits != 6 {

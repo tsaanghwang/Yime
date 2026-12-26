@@ -1,7 +1,6 @@
 // Package tsffrontend delivers final edits to the activated independent 18u TIP.
-// Text is committed through TSF. Ten navigation and deletion keys are handed to
-// the application as key events by the TIP on the host thread. A mutation is
-// never retried after an unknown outcome and never moved to the other route.
+// Installed four-board edits use one-shot reservations. The old transport
+// cannot supply completion proof by reporting delivery of an application key.
 package tsffrontend
 
 import (
@@ -74,6 +73,9 @@ func HostKey(key string) bool {
 
 // ConfirmedNoOp matches only the operation for which no write was issued.
 func ConfirmedNoOp(key string, err error) bool {
+	if err == ErrNoTerminalCapability || err == ErrNotExecuted {
+		return true
+	}
 	if HostKey(key) && (err == ErrKeyExpired || err == ErrKeyModifierHeld || err == ErrKeyNotSent || err == ErrHoldStopped) {
 		return true
 	}
@@ -98,7 +100,7 @@ type Transport interface {
 	Close() error
 }
 type Client struct {
-	recoveryID   string
+	reservation  string
 	mu           sync.Mutex
 	transport    Transport
 	sequence     uint64
@@ -137,6 +139,9 @@ func BindWithTrace(t Transport, window, focus uint64, trace *Trace) (*Client, er
 func (c *Client) call(operation string, fields map[string]any, outcome string, action uint64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.callLocked(operation, fields, outcome, action)
+}
+func (c *Client) callLocked(operation string, fields map[string]any, outcome string, action uint64) error {
 	var event TraceEvent
 	if c.trace != nil {
 		event = TraceEvent{Session: c.session, Action: action, Generation: c.generation, Operation: operation}
@@ -158,7 +163,7 @@ func (c *Client) call(operation string, fields map[string]any, outcome string, a
 			}
 		}
 	}
-	mutating := operation == "edit" || operation == "key"
+	mutating := operation == "edit" || operation == "key" || operation == "edit32"
 	if c.closed {
 		c.record(event, "closed")
 		if mutating {
@@ -188,9 +193,8 @@ func (c *Client) call(operation string, fields map[string]any, outcome string, a
 	for k, v := range fields {
 		request[k] = v
 	}
-	if mutating && c.recoveryID != "" {
-		request["recoveryId"] = c.recoveryID
-		c.recoveryID = ""
+	if mutating && operation != "edit32" && c.reservation != "" {
+		return fail(&ActionSettledError{NotDispatched: true, Reason: "reserved"})
 	}
 	raw, err := json.Marshal(request)
 	if err != nil || len(raw) >= 16384 {
@@ -229,10 +233,43 @@ func (c *Client) call(operation string, fields map[string]any, outcome string, a
 	event.ReplyGeneration = r.Generation
 	event.ActivationChanged = operation != "bind" && r.ActivationID != c.activationID
 	changed := operation != "bind" && (r.ActivationID != c.activationID || r.Generation != c.generation)
+	// Protected replies never fall through to the legacy key/applied parser.
+	switch operation {
+	case "reserve32", "edit32", "proof32", "settle32":
+		if changed || !r.OK || r.Reason != "" {
+			return fail(ErrUnverified)
+		}
+		switch operation {
+		case "reserve32":
+			id, ok := strings.CutPrefix(r.Outcome, "reserved32-")
+			if !ok || !validRecoveryID(id) {
+				return fail(ErrUnverified)
+			}
+			c.reservation = id
+		case "settle32":
+			if r.Outcome != "settled32-"+outcome {
+				return fail(ErrUnverified)
+			}
+		default:
+			switch r.Outcome {
+			case "done32-" + outcome:
+			case "none32-" + outcome:
+				if operation == "edit32" {
+					return ErrNotExecuted
+				}
+			case "busy32-" + outcome:
+				return fail(ErrInTransit)
+			default:
+				return fail(ErrUnverified)
+			}
+		}
+		c.record(event, "verified")
+		return nil
+	}
 	if operation == "key" {
-		// The TIP reports what happened to this one key. A known outcome never
-		// needs review, including when the target changed right afterwards.
-		delivered := r.OK && r.Outcome == "delivered" && r.Reason == ""
+		if r.Outcome == "delivered" {
+			return fail(ErrUnverified)
+		}
 		rejected := !r.OK && r.Outcome == "key-rejected" && knownStatusReason(r.Reason)
 		var noOp error
 		if r.OK && r.Reason == "" {
@@ -253,9 +290,9 @@ func (c *Client) call(operation string, fields map[string]any, outcome string, a
 		case rejected:
 			stage = "key-rejected"
 			return fail(&KeySettledError{Reason: r.Reason})
-		case (delivered || noOp != nil) && changed:
+		case noOp != nil && changed:
 			stage = "key-settled"
-			return fail(&KeySettledError{Delivered: delivered, Reason: "identity-changed"})
+			return fail(&KeySettledError{Reason: "identity-changed"})
 		case noOp != nil:
 			c.record(event, r.Outcome)
 			return noOp
@@ -366,6 +403,13 @@ func (c *Client) Edit(text, key string, extend bool) error {
 	return c.EditForAction(text, key, extend, 0)
 }
 func (c *Client) EditForAction(text, key string, extend bool, action uint64) error {
+	if err := validateEdit(text, key, extend); err != nil {
+		return err
+	}
+	return c.call("edit", map[string]any{"text": text, "key": key, "extend": extend}, "applied", action)
+}
+
+func validateEdit(text, key string, extend bool) error {
 	if (text == "") == (key == "") || len(text) > 4096 || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
 		return errors.New("invalid TSF edit")
 	}
@@ -380,12 +424,10 @@ func (c *Client) EditForAction(text, key string, extend bool, action uint64) err
 	if extend && key != "ArrowLeft" && key != "ArrowRight" && key != "Home" && key != "End" {
 		return errors.New("unsupported TSF selection modifier")
 	}
-	return c.call("edit", map[string]any{"text": text, "key": key, "extend": extend}, "applied", action)
+	return nil
 }
 
-// Key asks the TIP to hand one edit key to the application. The TIP checks the
-// target when the host thread takes the key. Nil means the application received
-// it. What the application then does with the key is its own behaviour.
+// Legacy diagnostic transport only. Application handoff is indeterminate.
 func (c *Client) Key(key string) error {
 	return c.KeyForAction(key, 0)
 }

@@ -203,10 +203,17 @@ struct Completion {
     // outlive all its window procedures (for example an asynchronous paste).
     enum class Evidence { None, BeforeDispatch, ZeroInserted, AppliedTSF };
     Evidence evidence=Evidence::None;
+    bool guarded=false, running=true;
     bool finished() const noexcept { return evidence!=Evidence::None; }
+    std::string result() const {
+        if (evidence==Evidence::AppliedTSF) return "done32-"+id;
+        if (finished()) return "none32-"+id;
+        return running ? "busy32-"+id : "unknown";
+    }
 };
 struct Lease {
     std::shared_ptr<Completion> completion;
+    std::string reservation; // invalidated with this binding, never transferable
     WCHAR closing = 0;
     ComPtr<ITfThreadMgr> manager;
     ComPtr<ITfDocumentMgr> document;
@@ -662,6 +669,8 @@ public:
     STDMETHODIMP_(ULONG) AddRef() override { return ++refs_; }
     STDMETHODIMP_(ULONG) Release() override { auto n = --refs_; if (!n) delete this; return n; }
     STDMETHODIMP DoEditSession(TfEditCookie cookie) override {
+        if (entered_.exchange(true) || lease_->completion!=completion_ ||
+            (completion_ && completion_->finished())) return E_ABORT;
         HRESULT hr = E_ABORT;
         auto* diagnostic = &lease_->diagnostic;
         lease_->noOp = Lease::NoOp::None;
@@ -671,8 +680,12 @@ public:
         lease_->outcome = hr; lease_->completed = true;
         // Only a completed, successful native TSF write supplies this proof.
         // A failed/partial callback might still have affected the document.
-        if (completion_ && lease_->attempted && hr==S_OK)
-            completion_->evidence=Completion::Evidence::AppliedTSF;
+        if (completion_) {
+            completion_->running=false;
+            if (!lease_->attempted || (hr==S_OK && lease_->noOp!=Lease::NoOp::None))
+                completion_->evidence=Completion::Evidence::BeforeDispatch;
+            else if (hr==S_OK) completion_->evidence=Completion::Evidence::AppliedTSF;
+        }
         observe(diagnostic, {td::Stage::Complete, hr, true, 0, 0, 0, 0, lease_->attempted, lease_->completed});
         return hr;
     }
@@ -844,6 +857,7 @@ private:
     }
     std::atomic<ULONG> refs_{1};
     std::shared_ptr<Lease> lease_;
+    std::atomic<bool> entered_{false};
     std::shared_ptr<Completion> completion_;
     std::wstring text_;
     std::string key_;
@@ -857,6 +871,9 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
     HostKey hostKey;
     HHOOK pressObserver = nullptr;
     std::shared_ptr<Completion> receipt;
+    // A reservation may outlive a frontend crash between durable begin and
+    // submission. Its revoked lease cannot dispatch. It cannot replace a write.
+    std::shared_ptr<Completion> unused;
     void remember(const std::string& id, const std::shared_ptr<Lease>& original) {
         auto r=std::make_shared<Completion>();
         r->id=id; r->root=original->window; r->focus=original->focus;
@@ -931,7 +948,19 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             UnhookWindowsHookEx(pressObserver);
             pressObserver = nullptr;
         }
-        if (lease && lease->active) { lease->active = false; identity.advance(); }
+        if (lease && lease->active) {
+            lease->active = false;
+            identity.advance();
+            // Revocation is a barrier only BEFORE the callback can enter apply.
+            // An outstanding callback checks active again after its COM calls.
+            if (!receipt && !lease->reservation.empty() && unused && unused->id==lease->reservation) {
+                unused->evidence=Completion::Evidence::BeforeDispatch;
+                lease->reservation.clear();
+            }
+            auto proof=lease->completion;
+            if (proof && proof->guarded && !lease->attempted && !proof->finished())
+                proof->evidence=Completion::Evidence::BeforeDispatch;
+        }
     }
     ULONG_PTR nextHostKeyTag() noexcept {
         if (!hostKeySerial) hostKeySerial = static_cast<uint32_t>(keys.now()) ^
@@ -1119,12 +1148,25 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         if (WriteFile(pipe, output.data(), static_cast<DWORD>(output.size()), &n, &io)) { io.InternalHigh = n; SetEvent(io.hEvent); }
         else { require(GetLastError() == ERROR_IO_PENDING); pending = true; }
     }
+    // Old key injection fixtures can still exercise delayed application effects.
+    // The pipe never enables this path.
+#ifdef YIME_TOUCH_FRONTEND_MEMORY_TEST
+    bool legacyFixture=false;
+#endif
     void dispatch() {
         auto q = json::parse(input); input.clear();
         require(q.is_object() && q.size() >= 3 && q.value("version", 0) == 2 &&
             q.at("sequence").is_number_unsigned() && sequence < UINT64_MAX && q.at("sequence").get<uint64_t>() == sequence + 1);
         ++sequence;
-        const auto op = q.at("operation").get<std::string>();
+        auto op = q.at("operation").get<std::string>();
+        const bool guarded=op=="edit32" || op=="key32";
+        if (guarded) op=op=="edit32" ? "edit" : "key";
+        else if (op=="key" || op=="edit" || op=="terminal") {
+#ifdef YIME_TOUCH_FRONTEND_MEMORY_TEST
+            if (!memoryOnly || !legacyFixture)
+#endif
+            { closeAfterWrite=true; reply(false,"unsupported"); return; }
+        }
         std::string rid;
         if ((op=="edit" || op=="key") && q.contains("recoveryId")) {
             rid=q.at("recoveryId").get<std::string>();
@@ -1170,6 +1212,67 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         // Validation itself calls the host and may retire this binding. Keep
         // its recorder alive, then abandon old dispatch without touching a new one.
         const auto requestLease = lease;
+        if (op=="reserve32" || op=="proof32" || op=="settle32") {
+            const bool ack=op=="settle32";
+            require(q.size()==(ack ? 6u : 5u));
+            const auto saved=receipt ? receipt : unused;
+            const auto why=sessionRejection(identity,requestLease,q);
+            if (lease!=requestLease) return;
+            if (why || !requestLease || !requestLease->active || identity.rejection(q) || saved!=(receipt ? receipt : unused)) {
+                reply(false,"unverified"); return;
+            }
+            if (op=="reserve32") {
+                if (receipt || !requestLease->reservation.empty()) { reply(false,"occupied"); return; }
+                GUID ticket{}; require(CoCreateGuid(&ticket)==S_OK);
+                static constexpr char hex[]="0123456789abcdef";
+                auto& id=requestLease->reservation;
+                const auto bytes=reinterpret_cast<const unsigned char*>(&ticket);
+                for (size_t i=0;i<sizeof(ticket);++i) {
+                    id+=hex[bytes[i]>>4]; id+=hex[bytes[i]&15];
+                }
+                auto token=std::make_shared<Completion>();
+                token->id=id; token->guarded=true;
+                token->root=requestLease->window; token->focus=requestLease->focus;
+                token->document=requestLease->document; token->context=requestLease->context;
+                if (lease!=requestLease || !requestLease->active || identity.rejection(q)) return;
+                unused=token;
+                reply(true,("reserved32-"+id).c_str()); return;
+            }
+            if (ack && !saved) {
+                // Idempotent cleanup after lost ACK, never a completion proof.
+                const auto id=q.at("recoveryId").get<std::string>();
+                require(id.size()==32 && id.find_first_not_of("0123456789abcdef")==std::string::npos);
+                reply(true,("settled32-"+id).c_str()); return;
+            }
+            if (!saved || !saved->guarded || saved->root!=requestLease->window ||
+                saved->focus!=requestLease->focus || saved->document.Get()!=requestLease->document.Get() ||
+                saved->context.Get()!=requestLease->context.Get()) {
+                reply(false,"unverified"); return;
+            }
+            if (!ack) {
+                reply(saved->finished() || saved->running,saved->result().c_str()); return;
+            }
+            if (!saved->finished() || q.at("recoveryId")!=saved->id) { reply(false,"unverified"); return; }
+            if (requestLease->completion==saved) requestLease->completion.reset();
+            receipt.reset(); unused.reset();
+            reply(true,("settled32-"+saved->id).c_str()); return;
+        }
+        if (guarded) {
+            if (!requestLease || receipt || !unused || unused->id!=rid || unused->finished() ||
+                rid.empty() || requestLease->reservation!=rid) {
+                reply(false,"unverified"); return;
+            }
+            requestLease->reservation.clear();
+            receipt=std::move(unused);
+            requestLease->completion=receipt;
+            requestLease->attempted=requestLease->completed=false;
+            if (identity.rejection(q) || !requestLease->active || op=="key" || (!q.value("extend",false) &&
+                 (hostKeyCode(q.value("key",std::string{})) || shortcutFor(q.value("key",std::string{})).target))) {
+                // No application-level completion capability. Never inject.
+                receipt->evidence=Completion::Evidence::BeforeDispatch;
+                reply(true,receipt->result().c_str()); return;
+            }
+        }
         if (op=="terminal") {
             require(q.size()==5);
             const auto saved=receipt;
@@ -1206,7 +1309,11 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         }
         const auto why = sessionRejection(identity, requestLease, q, diagnostic);
         if (lease != requestLease) return;
-        if (op=="key" || op=="edit") {
+        if (guarded && why) {
+            receipt->evidence=Completion::Evidence::BeforeDispatch;
+            reply(true,receipt->result().c_str()); return;
+        }
+        if (!guarded && (op=="key" || op=="edit")) {
             if (requestLease && !rid.empty()) {
                 remember(rid,requestLease);
                 if (lease!=requestLease) return;
@@ -1393,6 +1500,14 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             if (phase == Phase::Editing) {
                 if (!lease || !lease->completed) return;
                 const bool ok = lease->active && lease->outcome == S_OK;
+                const auto proof=lease->completion;
+                if (proof && proof->guarded) {
+                    // Seal this callback before replying. Both the one-shot
+                    // guard and the captured completion fence a late invocation.
+                    if (!lease->attempted) proof->evidence=Completion::Evidence::BeforeDispatch;
+                    closeAfterWrite=!lease->active || !proof->finished();
+                    reply(proof->finished(),proof->result().c_str()); return;
+                }
                 // A completed but never-attempted edit can be classified as a
                 // known no-op only after revoking its lease. A delayed callback
                 // must not obtain permission after we issue this receipt.
@@ -1419,6 +1534,8 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
                 // What the application does with the key is its own behaviour.
                 if (copyResult==Receipt::Delivered || (key.decision == HostKey::Decision::Allow && key.down)) { reply(true, "delivered"); return; }
                 if (key.decision == HostKey::Decision::Veto && key.downEaten && !key.uncertain) {
+                    if (key.lease && key.lease->completion && !key.modifier)
+                        key.lease->completion->evidence=Completion::Evidence::BeforeDispatch;
                     if (key.why == HostKeyExpired || key.why == HostKeyModifier || key.why == HoldStopped) { reply(true, key.why); return; }
                     closeAfterWrite = true; reply(false, "key-rejected", key.why); return;
                 }

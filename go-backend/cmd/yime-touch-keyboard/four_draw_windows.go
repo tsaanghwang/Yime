@@ -3,6 +3,7 @@
 package main
 
 import (
+	"github.com/tsaanghwang/Yime/go-backend/internal/tsffrontend"
 	"strings"
 	"unicode/utf8"
 )
@@ -287,6 +288,10 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 		nativeDrawCaption(dc, caption.detail, c.detail, 0xffffff, fonts.control, fonts.top)
 		nativeDrawCaption(dc, caption.label, c.confirm, 0xffffff, fonts.control, fonts.top)
 		nativeDrawCaption(dc, "收起并保留暂停", c.hide, 0xffffff, fonts.control, fonts.top)
+	} else if f.noBand && a.o.InstalledTSF && (a.touchMessage == tsffrontend.ErrNoTerminalCapability.Error() || a.touchMessage == tsffrontend.ErrNotExecuted.Error()) {
+		bar := f.reviewStrip()
+		fill(dc, bar, nativeBGR(0x1c282b))
+		nativeDrawCaption(dc, a.touchMessage, bar, 0xffd9a5, fonts.control, fonts.top)
 	} else if f.noBand && a.o.InstalledTSF && (p.fault || a.tsf == nil) {
 		// Retiring the diagnostic band never conceals a disconnected state.
 		bar := f.reviewStrip()
@@ -323,6 +328,8 @@ func (a *ui) reviewCaption() reviewCaption {
 		c.label, c.ready = "已核对，继续", true
 	case g.pending == nil:
 		c.label = "保护记录无法核验"
+	case g.pending.running:
+		c.label = "原操作仍在途"
 	case g.pending.terminal && !g.inFlight:
 		if !a.reviewReady() {
 			c.label = "请回原文档核对"

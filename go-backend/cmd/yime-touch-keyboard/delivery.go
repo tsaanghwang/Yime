@@ -30,11 +30,16 @@ type deliveryTicket struct {
 
 // Only the installed four-board frontend attaches a persistent store.
 type deliveryStore interface {
-	begin(hostTarget) (string, error)
+	begin(hostTarget, string) (string, error)
 	settle() error
 }
 
 type deliveryGate struct {
+	// Installed four-board callbacks. Only the exclusive, settled owner reserves.
+	reserve                 func() (string, error)
+	release                 func(string) error
+	unreleasedID            string // only after durable settlement, never an edit retry
+	unreleasedTarget        hostTarget
 	legacyPending           bool // No trustworthy origin or operation ID can be reconstructed.
 	store                   deliveryStore
 	recoveryID              string
@@ -107,7 +112,29 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 	g.inFlight = true
 	defer func() { g.inFlight = false }()
 	if g.store != nil {
-		rid, err := g.store.begin(t.target)
+		var reserved string
+		if g.reserve != nil {
+			_, key, extend, err := tsfEdit(o)
+			if err != nil || (!extend && tsffrontend.HostKey(key)) {
+				g.noteOutcome(o, "明确未发送")
+				g.last = tsffrontend.ErrNoTerminalCapability.Error()
+				return tsffrontend.ErrNoTerminalCapability
+			}
+			if g.unreleasedID != "" && g.unreleasedTarget == t.target && g.release != nil {
+				if err := g.release(g.unreleasedID); err != nil {
+					g.invalidate("宿主尚未释放旧证据，未发送")
+					return hostEditNotSent{errors.New(g.last)}
+				}
+				g.unreleasedID = ""
+			}
+			reserved, err = g.reserve()
+			if err != nil || reserved == "" || !g.valid(t) {
+				g.noteOutcome(o, "明确未发送")
+				g.invalidate("未取得交付编号，未发送")
+				return hostEditNotSent{errors.New(g.last)}
+			}
+		}
+		rid, err := g.store.begin(t.target, reserved)
 		g.recoveryID = rid
 		if err != nil {
 			g.noteOutcome(o, "明确未发送")
@@ -125,13 +152,24 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 			g.last = "交付记录结算失败，已暂停"
 			return fmt.Errorf("%s: %w", g.last, saveErr)
 		}
+		id := g.recoveryID
+		g.recoveryID = ""
+		var noOp hostActionSettled
+		confirmedNoOp := errors.As(err, &noOp) && noOp.error == tsffrontend.ErrNotExecuted
+		if g.release != nil && (err == nil || err == tsffrontend.ErrNotExecuted || confirmedNoOp) {
+			if ackErr := g.release(id); ackErr != nil {
+				g.unreleasedID, g.unreleasedTarget = id, t.target
+				g.invalidate("已结算，宿主释放证据未确认；请重新连接，不重发")
+				return hostActionSettled{errors.New(g.last)}
+			}
+		}
 	}
 	return err
 }
 
 func (g *deliveryGate) dispatch(t deliveryTicket, o tk.Output) error {
 	if err := g.send(t.target, o); err != nil {
-		if o.Text == "" && tsffrontend.ConfirmedNoOp(o.Key, err) {
+		if err == tsffrontend.ErrNotExecuted || o.Text == "" && tsffrontend.ConfirmedNoOp(o.Key, err) {
 			g.noteOutcome(o, "明确未执行")
 			if !g.valid(t) {
 				// A verified no-op cannot become an unknown mutation just
@@ -151,17 +189,16 @@ func (g *deliveryGate) dispatch(t deliveryTicket, o tk.Output) error {
 		var settled hostActionSettled
 		if errors.As(err, &settled) {
 			var action *tsffrontend.ActionSettledError
-			if errors.As(settled.error, &action) && action.Delivered {
-				g.noteOutcome(o, "已交付；重新连接")
-			} else {
+			if errors.As(settled.error, &action) && !action.Delivered && (g.reserve == nil || action.NotDispatched) {
 				g.noteOutcome(o, "明确未执行；重新连接")
+				g.invalidate(err.Error())
+				return err
 			}
-			g.invalidate(err.Error())
-			return err
 		}
 		g.noteOutcome(o, "待核对")
 		g.pause(false)
 		g.reviewTarget = t.target
+		g.pending.running = errors.Is(err, tsffrontend.ErrInTransit)
 		g.last = "发送失败或结果不明；核对目标文本后重新绑定，不自动补发"
 		return fmt.Errorf("%s: %w", g.last, err)
 	}
@@ -175,7 +212,7 @@ func (g *deliveryGate) dispatch(t deliveryTicket, o tk.Output) error {
 		return fmt.Errorf("%s", g.last)
 	}
 	g.noteOutcome(o, "已确认")
-	g.last = "输入事件已发送；实际宿主接收仍需观察"
+	g.last = "本次交付已确认"
 	return nil
 }
 
@@ -258,7 +295,7 @@ func (g *deliveryGate) unknownSummary() string {
 
 // Each event belongs to a single synchronous send. Never infer termination
 // from a probe, a window closing, or elapsed time.
-type reviewEvent struct{ terminal bool }
+type reviewEvent struct{ terminal, running bool }
 
 func (g *deliveryGate) pause(terminal bool) {
 	if g.blocked {

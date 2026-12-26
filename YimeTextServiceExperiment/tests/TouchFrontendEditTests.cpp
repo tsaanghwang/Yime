@@ -2,6 +2,7 @@
 // real thread manager activation, foreground change, or user-document access.
 #define YIME_TOUCH_FRONTEND_MEMORY_TEST 1
 #include "../TouchFrontendEndpoint.cpp"
+#include "../CompositionEditSession.h"
 #include <iostream>
 #include <functional>
 #include <limits>
@@ -132,6 +133,7 @@ public:
     Memory m; ComPtr<ITfEditSession> pending;
     bool supportsInsert=true, omitRange=false;
     unsigned inserts=0;
+    DWORD expectedFlags=TF_ES_ASYNCDONTCARE|TF_ES_READWRITE;
     std::function<void()> afterInsertQuery;
     STDMETHODIMP QueryInterface(REFIID iid,void** out) override {
         if (!out) return E_POINTER;
@@ -159,7 +161,7 @@ public:
     unsigned selectionCalls=0,setSelectionCalls=0,requestCalls=0,statusCalls=0;
     std::function<void()> afterSelection, afterStatus, beforeRequestReturn;
     STDMETHODIMP RequestEditSession(TfClientId,ITfEditSession* edit,DWORD flags,HRESULT* result) override {
-        check(flags==(TF_ES_ASYNCDONTCARE|TF_ES_READWRITE),"explicit read/write edit request");
+        check(flags==expectedFlags,"explicit read/write edit request");
         ++requestCalls;if(writesSessionResult)*result=sessionResult;
         if(SUCCEEDED(requestResult)) {
             if(synchronousEdit)*result=edit->DoEditSession(73);
@@ -214,11 +216,12 @@ public:
 class Manager final : public FakeCom<ITfThreadMgr> {
 public:
     Document document;
+    Document* alternate=nullptr;
     HRESULT threadFocusResult=S_OK;BOOL threadFocused=TRUE;unsigned threadFocusQueries=0,focusQueries=0;
     HRESULT focusResult=S_OK;std::function<void()> beforeFocusReturn;
     STDMETHODIMP GetFocus(ITfDocumentMgr** out) override {
         ++focusQueries;if(beforeFocusReturn)beforeFocusReturn();
-        *out=FAILED(focusResult)?nullptr:&document;if(*out)(*out)->AddRef();return focusResult;
+        *out=FAILED(focusResult)?nullptr:(alternate?alternate:&document);if(*out)(*out)->AddRef();return focusResult;
     }
     STDMETHODIMP Activate(TfClientId*) override{return E_NOTIMPL;}
     STDMETHODIMP Deactivate() override{return E_NOTIMPL;}
@@ -611,6 +614,7 @@ struct DispatcherFixture {
     DispatcherFixture() {
         eligibility->query=eligible;
         endpoint=std::make_shared<TouchFrontendEndpoint::Impl>(&manager,1,eligibility,"memory-activation",fakeForeground);
+        endpoint->legacyFixture=true; // preserve R4 counterexamples, never enabled on the pipe
     }
     void send(const char* operation,json fields=json::object()) {
         json request{{"version",2},{"sequence",++sequence},{"operation",operation}};
@@ -1338,6 +1342,116 @@ void delayedApplicationCommandIsNotTerminal() {
         else other.expect("unverified",false,2);
     }
 }
+struct ProtectedFixture : DispatcherFixture {
+    ProtectedFixture() {endpoint->legacyFixture=false; bind();}
+    void reconnect() {endpoint->closePipe(); sequence=0; bind();}
+    std::string reserve() {
+        send("reserve32");
+        auto outcome=endpoint->memoryResponse.at("outcome").get<std::string>();
+        check(outcome.size()==43 && outcome.substr(0,11)=="reserved32-","one native ticket");
+        return outcome.substr(11);
+    }
+    void submit(const std::string& id) {
+        send("edit32",{{"text","new"},{"key",""},{"extend",false},{"recoveryId",id}});
+    }
+    void proof(const std::string& result,bool ok=true){
+        send("proof32"); expect(result.c_str(),ok,sequence);
+    }
+    void settle(const std::string& id,bool ok=true) {
+        send("settle32",{{"recoveryId",id}});
+        expect(ok?("settled32-"+id).c_str():"unverified",ok,sequence);
+    }
+};
+void protectedDelivery32() {
+    Document other;
+    ProtectedFixture f;
+    f.context.synchronousEdit=true;
+    const auto id=f.reserve();
+    f.submit(id); f.endpoint->tick();
+    f.expect(("done32-"+id).c_str(),true,3);
+    // Simulate lost immediate reply and a new pipe. HWND is unchanged.
+    f.endpoint->closePipe(); f.sequence=0; f.manager.alternate=&other; f.bind();
+    f.proof("unverified",false); f.settle(id,false);
+    f.manager.alternate=nullptr; f.reconnect(); f.proof("done32-"+id);
+    f.submit(id); f.expect("unverified",false,f.sequence);
+    f.send("reserve32"); f.expect("occupied",false,f.sequence);
+    f.settle(std::string(32,'0'),false); f.proof("done32-"+id);
+    f.settle(id); f.proof("unverified",false);
+    f.submit(id); f.expect("unverified",false,f.sequence);
+    check(f.m.text==L"new" && f.m.writeCalls==1 && !other.context.m.writeCalls,"no duplicate after ack");
+    ProtectedFixture restarted; restarted.proof("unverified",false);
+    restarted.submit(id); restarted.expect("unverified",false,restarted.sequence);
+    check(!restarted.m.writeCalls,"no adoption by another endpoint");
+    ProtectedFixture unused;
+    const auto abandoned=unused.reserve();
+    unused.reconnect(); unused.proof("none32-"+abandoned);
+    unused.submit(abandoned); unused.expect("unverified",false,unused.sequence);
+    check(unused.m.writeCalls==0,"crash before transmission");
+    unused.settle(abandoned); unused.settle(abandoned);
+    ProtectedFixture rejected;
+    rejected.context.requestResult=E_ACCESSDENIED; rejected.context.retainUnexpectedCallback=true;
+    const auto no=rejected.reserve(); rejected.submit(no); rejected.endpoint->tick();
+    rejected.expect(("none32-"+no).c_str(),true,rejected.sequence);
+    rejected.reconnect(); rejected.proof("none32-"+no); rejected.settle(no);
+    check(rejected.context.drain()==E_ABORT && !rejected.m.writeCalls,"late write after refusal");
+    ProtectedFixture async;
+    const auto pending=async.reserve(); async.submit(pending);
+    check(async.endpoint->receipt->result()=="busy32-"+pending && !async.m.writes,"async in transit");
+    async.reconnect(); async.proof("none32-"+pending);
+    check(async.context.drain()==E_ABORT && async.m.writeCalls==0,"revoked before pickup");
+    ProtectedFixture partial;
+    partial.context.synchronousEdit=true; partial.context.setSelectionResult=E_FAIL;
+    const auto uncertain=partial.reserve(); partial.submit(uncertain); partial.endpoint->tick();
+    partial.expect("unknown",false,partial.sequence);
+    partial.reconnect(); partial.proof("unknown",false); partial.settle(uncertain,false);
+    partial.submit(uncertain);
+    check(partial.m.writeCalls==1 && partial.m.text==L"new","partial write not repeated");
+    KeyFixture keys; keys.endpoint->legacyFixture=false;
+    keys.send("reserve32");
+    const auto keyID=keys.endpoint->memoryResponse.at("outcome").get<std::string>().substr(11);
+    keys.send("key32",{{"key","CtrlV"},{"recoveryId",keyID}});
+    keys.expect(("none32-"+keyID).c_str(),true,3);
+    keys.send("proof32"); keys.expect(("none32-"+keyID).c_str(),true,4);
+    keys.key(); keys.expect("unsupported",false,5);
+    check(keys.untouched() && keyWorld.sends.empty() && keyWorld.chord.empty(),"no app handoff");
+}
+
+struct PhysicalSink final : FakeCom<ITfCompositionSink> {
+    STDMETHODIMP OnCompositionTerminated(TfEditCookie,ITfComposition*) override {return S_OK;}
+};
+void physicalCommit32() {
+    using namespace yime::experiment;
+    Context ctx; PhysicalSink sink; ITfComposition* active=nullptr;
+    bool terminating=false; uint64_t epoch=0; unsigned notified=0;
+    BrokerUpdate update; update.commit="old";
+    auto notify=[](void* target,ITfContext*,const BrokerUpdate&,HRESULT) noexcept {
+        ++*static_cast<unsigned*>(target);
+    };
+    ctx.expectedFlags=TF_ES_ASYNC|TF_ES_READWRITE;
+    check(ApplyBrokerUpdateToContext(&ctx,1,&sink,&active,&terminating,update,nullptr,nullptr,
+        true,notify,&notified,nullptr,&epoch)==TF_S_ASYNC,"queued old physical update");
+    auto old=ctx.pending; ctx.pending.Reset();
+    update.commit="new"; ctx.synchronousEdit=true;
+    ctx.expectedFlags=TF_ES_SYNC|TF_ES_READWRITE;
+    ctx.setSelectionResult=E_FAIL;
+    PhysicalEditResult outcome;
+    const HRESULT hr=ApplyBrokerUpdateToContext(&ctx,1,&sink,&active,&terminating,update,
+        nullptr,nullptr,false,nullptr,nullptr,nullptr,&epoch,&outcome);
+    unsigned forwarded=0;
+    if (!outcome.consume(hr)) ++forwarded;
+    check(FAILED(hr) && outcome.attempted && !forwarded && ctx.setSelectionCalls==1 &&
+          ctx.m.writeCalls==1 && ctx.m.text==L"new","post-write failure consumed");
+    check(old->DoEditSession(73)==E_ABORT && !notified && ctx.m.text==L"new" &&
+        ctx.m.writeCalls==1 && ctx.inserts==1,"late completion fenced");
+    ctx.synchronousEdit=false; ctx.expectedFlags=TF_ES_ASYNC|TF_ES_READWRITE;
+    ctx.setSelectionResult=S_OK; ctx.m.afterWrite=[&]{++epoch;};
+    check(ApplyBrokerUpdateToContext(&ctx,1,&sink,&active,&terminating,update,nullptr,nullptr,
+        true,notify,&notified,nullptr,&epoch)==TF_S_ASYNC,"queued reentrant commit");
+    auto duplicate=ctx.pending;
+    check(ctx.drain()==E_ABORT && duplicate->DoEditSession(73)==E_ABORT &&
+        ctx.m.writeCalls==2 && ctx.setSelectionCalls==1 && !notified,"old completion cannot refresh new state");
+}
+
 void heldKeysRequireLiveContact() {
     check(interruptsHold(WM_POINTERDOWN) && interruptsHold(WM_TOUCH) && interruptsHold(WM_LBUTTONDOWN) &&
           !interruptsHold(WM_KEYDOWN) && !interruptsHold(WM_MOUSEMOVE), "only a host pointer action interrupts");
@@ -1675,6 +1789,7 @@ int main() {
         diagnosticsAreOptionalAndContentFree();diagnosticsDescribeLimitedRanges();
         focusedChildLease();failures();reentrantRevocation();readonlyStatusAndEpochs();
         eligibilityRevokesDelayedEdits();newBindingDoesNotReviveOldCallback();selectionReadReentrancy();continuousConfirmedText();
+        protectedDelivery32();physicalCommit32();
         terminalChecks();delayedApplicationCommandIsNotTerminal();singleParagraphEnter();dispatcherRequestCompletionPaths();requestReturnReentrancyKeepsOriginalLease();
         statusQueryReentrancyKeepsOriginalObservation();bindingQueryOutputsCannotTargetReentrantBinding();
         dispatcherDeleteFailuresStayUnknown();dispatcherDeleteReadbackAndRecovery();
@@ -1686,6 +1801,7 @@ int main() {
         heldKeysRequireTheOriginalFocusAtPickup();
         shortcutsAreScopedAndBalanced();hostKeysAreDeliveredOnlyAsKeys();hostKeysAreWithheldWhenNoLongerValid();hostKeyOutcomeIsUnknownUnlessObserved();
         check(moduleRefs==0,"module lifetime leak");
+        std::cout<<"PASS delivery32: sealed receipts, late callbacks, original document, physical single write\n";
         std::cout<<"PASS frontend edits: memory TSF, actual profile/thread eligibility queries, actual v2 dispatcher/status/epochs, "
             "A-B-A revocation, Unicode, selection/limited-range characterization, request/callback completion, "
             "delayed/reentrant revocation, write/post-write failure, independent delete readback and recovery, "

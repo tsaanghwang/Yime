@@ -67,7 +67,15 @@ public:
         if (remaining == 0) delete this;
         return remaining;
     }
+    void Track(uint64_t* epoch) noexcept {
+        epoch_=epoch;
+        if (epoch_) stamp_=++*epoch_;
+    }
+    bool Current() const noexcept { return !epoch_ || *epoch_==stamp_; }
+    bool attempted=false;
+    bool cancelled=false;
     STDMETHODIMP DoEditSession(TfEditCookie cookie) override {
+        if (entered_.exchange(true) || cancelled || !Current()) return E_ABORT;
         if (executionGuard_) {
             const HRESULT allowed = executionGuard_->ValidateExecution(context_);
             if (allowed != S_OK) {
@@ -103,6 +111,7 @@ public:
 
 private:
     void NotifyCompletion(HRESULT result) noexcept {
+        if (!Current()) return;
         if (cancellationHandler_) cancellationHandler_(completionContext_, expectedComposition_, result);
         else if (completionHandler_) completionHandler_(completionContext_, context_, update_, result);
     }
@@ -127,14 +136,25 @@ private:
 		}
         ITfContextComposition* service = nullptr;
         result = context_->QueryInterface(__uuidof(ITfContextComposition), reinterpret_cast<void**>(&service));
-        if (SUCCEEDED(result)) result = service->StartComposition(cookie, range, sink_, composition_);
+        if (SUCCEEDED(result)) {
+            if (!Current() || *composition_) result=E_ABORT;
+            else {
+                attempted=true;
+                ITfComposition* started=nullptr;
+                result=service->StartComposition(cookie, range, sink_, &started);
+                if (!Current() || *composition_ || FAILED(result)) {
+                    if (started) started->Release();
+                    if (SUCCEEDED(result)) result=E_ABORT;
+                } else *composition_=started;
+            }
+        }
         if (service) service->Release();
 		if (SUCCEEDED(result) && !*composition_) result = E_UNEXPECTED;
         if (SUCCEEDED(result)) {
             TF_SELECTION selection{};
             selection.range = range;
             selection.style.ase = TF_AE_NONE;
-            result = context_->SetSelection(cookie, 1, &selection);
+            result = Current() ? context_->SetSelection(cookie, 1, &selection) : E_ABORT;
         }
         range->Release();
         return result;
@@ -148,13 +168,18 @@ private:
         ITfRange* range = nullptr;
         HRESULT result = (*composition_)->GetRange(&range);
 		result = ValidateCompositionRangeResult(result, range);
-        if (SUCCEEDED(result)) result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
         if (SUCCEEDED(result)) {
-            range->Collapse(cookie, TF_ANCHOR_END);
+            if (!Current()) result=E_ABORT;
+            else { attempted=true; result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size())); }
+        }
+        if (SUCCEEDED(result)) {
+            result=Current() ? range->Collapse(cookie, TF_ANCHOR_END) : E_ABORT;
+        }
+        if (SUCCEEDED(result)) {
             TF_SELECTION selection{};
             selection.range = range;
             selection.style.ase = TF_AE_NONE;
-            result = context_->SetSelection(cookie, 1, &selection);
+            result = Current() ? context_->SetSelection(cookie, 1, &selection) : E_ABORT;
         }
         if (range) range->Release();
         return result;
@@ -164,7 +189,10 @@ private:
         if (!*composition_) {
             // The broker execution guard is checked by DoEditSession.
             return CommitConfirmedText(context_, cookie, text, InsertedRange::AllowMissing,
-                                       [] { return true; }, [](CommitStep, HRESULT) {});
+                                       [this] { return Current(); },
+                                       [this](CommitStep step, HRESULT) {
+                                           if (step==CommitStep::Insert) attempted=true;
+                                       });
         }
         return EndComposition(cookie, text);
     }
@@ -172,19 +200,25 @@ private:
     HRESULT EndComposition(TfEditCookie cookie, const std::wstring& replacement) {
         if (!*composition_) return S_OK;
         ITfComposition* active = *composition_;
+        active->AddRef();
         ITfRange* range = nullptr;
         HRESULT result = active->GetRange(&range);
 		result = ValidateCompositionRangeResult(result, range);
-        if (SUCCEEDED(result)) result = range->SetText(cookie, 0, replacement.data(), static_cast<LONG>(replacement.size()));
         if (SUCCEEDED(result)) {
-            range->Collapse(cookie, TF_ANCHOR_END);
+            if (!Current() || *composition_!=active) result=E_ABORT;
+            else { attempted=true; result = range->SetText(cookie, 0, replacement.data(), static_cast<LONG>(replacement.size())); }
+        }
+        if (SUCCEEDED(result)) {
+            result=Current() ? range->Collapse(cookie, TF_ANCHOR_END) : E_ABORT;
+        }
+        if (SUCCEEDED(result)) {
             TF_SELECTION selection{};
             selection.range = range;
             selection.style.ase = TF_AE_NONE;
-            result = context_->SetSelection(cookie, 1, &selection);
+            result = Current() ? context_->SetSelection(cookie, 1, &selection) : E_ABORT;
         }
         if (range) range->Release();
-        active->AddRef();
+        if (!Current() || *composition_!=active) result=E_ABORT;
         if (SUCCEEDED(result)) {
             *plannedTermination_ = true;
             result = active->EndComposition(cookie);
@@ -214,6 +248,9 @@ private:
         if (range) range->Release();
     }
 
+    uint64_t* epoch_=nullptr;
+    uint64_t stamp_=0;
+    std::atomic<bool> entered_{false};
     std::atomic<ULONG> references_{1};
     ITfContext* context_;
     ITfCompositionSink* sink_;
@@ -257,7 +294,9 @@ HRESULT ApplyBrokerUpdateToContext(ITfContext* context, TfClientId clientId,
                                    bool asynchronous,
                                    BrokerEditCompletionHandler completionHandler,
                                    void* completionContext,
-                                   IBrokerEditExecutionGuard* executionGuard) noexcept {
+                                   IBrokerEditExecutionGuard* executionGuard,
+                                   uint64_t* epoch, PhysicalEditResult* physical) noexcept {
+    if (physical) *physical={};
     if (!context || clientId == TF_CLIENTID_NULL || !sink || !composition || !plannedTermination) return E_INVALIDARG;
     if (asynchronous && (compositionRect || compositionRectValid)) return E_INVALIDARG;
     if (compositionRectValid) *compositionRectValid = false;
@@ -266,8 +305,15 @@ HRESULT ApplyBrokerUpdateToContext(ITfContext* context, TfClientId clientId,
                                                    completionHandler, completionContext, nullptr, nullptr, executionGuard);
     if (!session) return E_OUTOFMEMORY;
     HRESULT sessionResult = E_FAIL;
+    session->Track(epoch);
     const DWORD flags = (asynchronous ? TF_ES_ASYNC : TF_ES_SYNC) | TF_ES_READWRITE;
     const HRESULT request = context->RequestEditSession(clientId, session, flags, &sessionResult);
+    // No late use of synchronous stack slots, even for a broken store.
+    if (!asynchronous || FAILED(request) || FAILED(sessionResult)) session->cancelled=true;
+    if (physical) {
+        physical->attempted=session->attempted;
+        physical->superseded=!session->Current();
+    }
     session->Release();
     return FAILED(request) ? request : sessionResult;
 }

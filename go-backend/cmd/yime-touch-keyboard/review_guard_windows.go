@@ -77,7 +77,7 @@ func readSlot(buf []byte) (hostTarget, string, bool) {
 	}
 	return t, hex.EncodeToString(buf[7:23]), true
 }
-func (d *diskDelivery) begin(t hostTarget) (string, error) {
+func (d *diskDelivery) begin(t hostTarget, reserved string) (string, error) {
 	if d.record == nil {
 		// No initially empty file on idle launch. CREATE_NEW rejects a race.
 		f, err := exclusiveFile(d.path, syscall.CREATE_NEW)
@@ -87,7 +87,13 @@ func (d *diskDelivery) begin(t hostTarget) (string, error) {
 		d.record = f
 	}
 	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
+	if reserved != "" {
+		raw, err := hex.DecodeString(reserved)
+		if err != nil || len(raw) != len(id) || bytes.Equal(raw, id[:]) || reserved != hex.EncodeToString(raw) {
+			return "", os.ErrInvalid
+		}
+		copy(id[:], raw)
+	} else if _, err := rand.Read(id[:]); err != nil {
 		return "", err
 	}
 	d.pending = string(slot("YIME3-P", t, id[:]))

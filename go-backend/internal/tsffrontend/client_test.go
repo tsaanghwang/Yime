@@ -209,11 +209,11 @@ func TestHeldKeyContact(t *testing.T) {
 		t.Fatal(q)
 	}
 	tr.mutate = nil
-	if err := c.HeldKey("Delete", 11, 14, 15, 0); err != nil || tr.requests[2]["key"] != "Delete" {
+	if err := c.HeldKey("Delete", 11, 14, 15, 0); err != ErrUnverified || !tr.closed || tr.requests[2]["key"] != "Delete" {
 		t.Fatal("held Delete", err)
 	}
-	if c.Key("ArrowLeft") != nil || len(tr.requests) != 4 {
-		t.Fatal("new tap after cancellation")
+	if c.Key("ArrowLeft") == nil || len(tr.requests) != 3 {
+		t.Fatal("new tap after uncertain handoff")
 	}
 }
 func TestHostKeyOutcomes(t *testing.T) {
@@ -228,15 +228,17 @@ func TestHostKeyOutcomes(t *testing.T) {
 	tr, c := bind()
 	keys := []string{"ArrowLeft", "ArrowRight", "LineUp", "LineDown", "LineStart", "LineEnd", "PageUp", "PageDown", "Backspace", "Delete",
 		"CtrlA", "CtrlC", "CtrlX", "CtrlV", "CtrlZ", "CtrlY", "CtrlS", "ShiftLeft", "ShiftRight", "ShiftUp", "ShiftDown"}
-	for i, key := range keys {
-		if err := c.Key(key); err != nil {
+	for _, key := range keys {
+		tr, c = bind()
+		if err := c.Key(key); err != ErrUnverified || !tr.closed {
 			t.Fatal(key, err)
 		}
-		q := tr.requests[i+1]
+		q := tr.requests[1]
 		if len(q) != 6 || q["operation"] != "key" || q["key"] != key || q["activationId"] != "activation-1" || q["generation"] != float64(7) {
 			t.Fatalf("wrong key request: %+v", q)
 		}
 	}
+	tr, c = bind()
 	before := tr.calls
 	for _, key := range []string{"Enter", "Tab", "Home", "End", "SelectAll", "PairRound", "F1", ""} {
 		if HostKey(key) || c.Key(key) == nil || tr.calls != before || tr.closed {
@@ -249,7 +251,7 @@ func TestHostKeyOutcomes(t *testing.T) {
 		tr.mutate = func(r map[string]any) { r["outcome"] = outcome }
 		err := c.Key("Backspace")
 		tr.mutate = nil
-		if err != want || tr.closed || !ConfirmedNoOp("Backspace", err) || ConfirmedNoOp("Enter", err) || c.Key("Backspace") != nil || c.Edit("x", "", false) != nil {
+		if err != want || tr.closed || !ConfirmedNoOp("Backspace", err) || ConfirmedNoOp("Enter", err) || c.Edit("x", "", false) != nil || c.Key("Backspace") != ErrUnverified {
 			t.Fatalf("%s: an undelivered key must keep the session: %v", outcome, err)
 		}
 		// The same receipt is meaningless for a TSF edit.
@@ -279,7 +281,6 @@ func TestHostKeyOutcomes(t *testing.T) {
 		r["outcome"] = "key-rejected"
 		r["reason"] = "stale-generation"
 	}, false)
-	settled("delivered then revoked", func(r map[string]any) { r["generation"] = uint64(8) }, true)
 	settled("expired then revoked", func(r map[string]any) { r["outcome"] = "key-expired"; r["generation"] = uint64(8) }, false)
 
 	for name, mutate := range map[string]func(map[string]any){
@@ -289,10 +290,11 @@ func TestHostKeyOutcomes(t *testing.T) {
 			r["outcome"] = "key-rejected"
 			r["reason"] = "private-document-text"
 		},
-		"applied":            func(r map[string]any) { r["outcome"] = "applied" },
-		"delivered not ok":   func(r map[string]any) { r["ok"] = false },
-		"unknown and stale":  func(r map[string]any) { r["ok"] = false; r["outcome"] = "unknown"; r["generation"] = uint64(8) },
-		"delivered + reason": func(r map[string]any) { r["reason"] = "focus-changed" },
+		"applied":                func(r map[string]any) { r["outcome"] = "applied" },
+		"delivered then revoked": func(r map[string]any) { r["generation"] = uint64(8) },
+		"delivered not ok":       func(r map[string]any) { r["ok"] = false },
+		"unknown and stale":      func(r map[string]any) { r["ok"] = false; r["outcome"] = "unknown"; r["generation"] = uint64(8) },
+		"delivered + reason":     func(r map[string]any) { r["reason"] = "focus-changed" },
 	} {
 		tr, c := bind()
 		tr.mutate = mutate
