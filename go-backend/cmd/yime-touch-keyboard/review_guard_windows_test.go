@@ -315,14 +315,17 @@ func TestDelivery32OrderAndRefusal(t *testing.T) {
 				if rid != id {
 					t.Fatal("wrong settlement")
 				}
-				verify("")
+				verify(id)
+				if d.pending[:7] != "YIME3-R" {
+					t.Fatal("release before durable settlement")
+				}
 				if mode == "release-lost" {
 					return errors.New("lost ACK")
 				}
 				return nil
 			}
 			ticket := g.ticket()
-			for _, k := range []string{"Backspace", "CtrlV", "ArrowLeft"} {
+			for _, k := range []string{"CtrlX", "CtrlZ", "CtrlY", "CtrlS"} {
 				if g.deliver(ticket, k, tk.Output{Key: k}) != tsffrontend.ErrNoTerminalCapability || reserves != 0 || d.record != nil || g.blocked || !g.valid(ticket) {
 					t.Fatal("application capability refusal")
 				}
@@ -350,5 +353,123 @@ func TestDelivery32OrderAndRefusal(t *testing.T) {
 				t.Fatal("write count")
 			}
 		})
+	}
+}
+
+// Real process exits between durable settlement and the ACK. Neither an
+// unrelated host nor a failed cleanup may consume this operation on restart.
+func TestGuardReleaseCrash32(t *testing.T) {
+	const key = "YIME_TEST_RELEASE_CRASH32"
+	const id = "0123456789abcdef0123456789abcdef"
+	if dir := os.Getenv(key); dir != "" {
+		g, finish := guardedFixture(t, dir)
+		defer finish()
+		g.reserve = func() (string, error) { return id, nil }
+		g.send = func(hostTarget, tk.Output) error { return nil }
+		g.release = func(string) error { os.Exit(23); return nil }
+		g.deliver(g.ticket(), "first", tk.Output{Text: "字"})
+		os.Exit(24)
+	}
+	dir := t.TempDir()
+	child := exec.Command(os.Args[0], "-test.run=^TestGuardReleaseCrash32$")
+	child.Env = append(os.Environ(), key+"="+dir)
+	if err, ok := child.Run().(*exec.ExitError); !ok || err.ExitCode() != 23 {
+		t.Fatal("crash site", err)
+	}
+	target := hostTarget{1, 2, 3, 4}
+	hostHasProof := true
+	for _, stage := range []string{"other-host", "other-document", "request-lost", "ack-lost", "disk-write-failed", "released"} {
+		g, closeGuard := guardedFixture(t, dir)
+		if g.unreleasedID != id || g.unreleasedTarget != target || g.blocked || g.recoveryID != "" {
+			closeGuard()
+			t.Fatal("lost durable release", stage)
+		}
+		if stage == "other-host" {
+			g.current = func() hostTarget { return hostTarget{5, 6, 7, 8} }
+			_ = g.bind(g.current())
+		}
+		releases, writes, reserves := 0, 0, 0
+		g.reserve = func() (string, error) { reserves++; return "1123456789abcdef0123456789abcdef", nil }
+		g.send = func(_ hostTarget, o tk.Output) error {
+			writes++
+			if o.Text != "新" {
+				t.Fatal("replay")
+			}
+			return nil
+		}
+		g.release = func(rid string) error {
+			releases++
+			if releases == 1 && rid != id {
+				t.Fatal("wrong id")
+			}
+			switch stage {
+			case "other-document", "request-lost":
+				if !hostHasProof {
+					t.Fatal("premature release")
+				}
+				return errors.New(stage)
+			case "ack-lost":
+				hostHasProof = false
+				return errors.New(stage)
+			case "disk-write-failed":
+				if hostHasProof {
+					t.Fatal("ACK loss simulated incorrectly")
+				}
+				g.store.(*diskDelivery).record.Close()
+			case "released":
+				if hostHasProof {
+					t.Fatal("missing idempotent retry")
+				}
+			}
+			return nil
+		}
+		err := g.deliver(g.ticket(), "new", tk.Output{Text: "新"})
+		closeGuard()
+		if stage == "released" {
+			if err != nil || releases != 2 || writes != 1 || reserves != 1 {
+				t.Fatal(stage, err, releases, writes, reserves)
+			}
+		} else if err == nil || writes != 0 || reserves != 0 || (stage == "other-host") != (releases == 0) {
+			t.Fatal(stage)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(dir, recordFile))
+	if err != nil || string(b) != string(slot("YIME3-C", hostTarget{}, nil)) {
+		t.Fatal("not clear")
+	}
+}
+
+func TestGuardReviewRelease32(t *testing.T) {
+	const id = "abcde12345abcde12345abcde1234500"
+	dir := t.TempDir()
+	g, finish := guardedFixture(t, dir)
+	g.reserve = func() (string, error) { return id, nil }
+	g.send = func(hostTarget, tk.Output) error { return tsffrontend.ErrUnverified }
+	if g.deliver(g.ticket(), "text", tk.Output{Text: "字"}) == nil || g.acknowledge(g.pending) {
+		t.Fatal("unknown settled")
+	}
+	finish()
+	g, finish = guardedFixture(t, dir)
+	g.reserve = func() (string, error) { t.Fatal("unexpected reservation"); return "", nil }
+	if !g.blocked || g.recoveryID != id || g.unreleasedID != "" || g.acknowledge(g.pending) {
+		t.Fatal("lost pending")
+	}
+	g.pending.terminal = true
+	if !g.acknowledge(g.pending) || g.unreleasedID != id {
+		t.Fatal("review lost id")
+	}
+	finish()
+	g, finish = guardedFixture(t, dir)
+	defer finish()
+	if g.blocked || g.recoveryID != "" || g.unreleasedID != id {
+		t.Fatal("review after restart")
+	}
+	if g.finishRelease(g.current(), func(rid string) error {
+		if rid != id {
+			t.Fatal("wrong id")
+		}
+		return nil
+	}) != nil || g.unreleasedID != "" {
+		t.Fatal("release-only restart")
 	}
 }

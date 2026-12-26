@@ -297,7 +297,9 @@ func (a *ui) drawFour(dc uintptr, r rect) {
 		bar := f.reviewStrip()
 		fill(dc, bar, nativeBGR(0x1c282b))
 		hint := "未连接 · 点音元收起，再点启用"
-		if a.tray != nil && a.tray.activationFailed {
+		if a.host != nil && a.host.unreleasedID != "" {
+			hint = "已结算 · 请返回原正文完成释放，不重发"
+		} else if a.tray != nil && a.tray.activationFailed {
 			hint = "音元启用失败 · 请检查输入法是否已启用"
 		}
 		nativeDrawCaption(dc, hint, bar, 0xffd9a5, fonts.control, fonts.top)

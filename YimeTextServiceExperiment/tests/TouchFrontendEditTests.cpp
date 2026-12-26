@@ -52,7 +52,7 @@ struct Memory {
     unsigned writes=0,selections=0,writeCalls=0,readCalls=0,collapseCalls=0,failCollapseCall=0;
     std::vector<ShiftObservation> startShifts,endShifts;
     std::vector<WriteObservation> writeRanges;
-    bool ignoreRangeExtension=false,discardDeletion=false;
+    bool ignoreRangeExtension=false,discardDeletion=false,discardSelection=false;
     std::function<void()> afterWrite;
 };
 class Range final : public FakeCom<ITfRange> {
@@ -105,7 +105,7 @@ public:
     STDMETHODIMP ShiftEndRegion(TfEditCookie,TfShiftDir,BOOL*) override{return E_NOTIMPL;}
     STDMETHODIMP IsEqualStart(TfEditCookie,ITfRange*,TfAnchor,BOOL*) override{return E_NOTIMPL;}
     STDMETHODIMP IsEqualEnd(TfEditCookie,ITfRange*,TfAnchor,BOOL*) override{return E_NOTIMPL;}
-    STDMETHODIMP CompareEnd(TfEditCookie,ITfRange*,TfAnchor,LONG*) override{return E_NOTIMPL;}
+    STDMETHODIMP CompareEnd(TfEditCookie,ITfRange* other,TfAnchor a,LONG* order) override {*order=last-edge(other,a);return S_OK;}
     STDMETHODIMP AdjustForInsert(TfEditCookie,ULONG,BOOL*) override{return E_NOTIMPL;}
     STDMETHODIMP GetGravity(TfGravity*,TfGravity*) override{return E_NOTIMPL;}
     STDMETHODIMP SetGravity(TfEditCookie,TfGravity,TfGravity) override{return E_NOTIMPL;}
@@ -181,6 +181,7 @@ public:
     }
     STDMETHODIMP SetSelection(TfEditCookie,ULONG,const TF_SELECTION* value) override {
         ++setSelectionCalls;if(FAILED(setSelectionResult))return setSelectionResult;
+        if (m.discardSelection) return S_OK;
         auto* r=static_cast<Range*>(value->range);m.first=r->first;m.last=r->last;m.active=value->style.ase;++m.selections;return S_OK;
     }
     STDMETHODIMP GetStart(TfEditCookie,ITfRange** out) override {*out=new Range(m,0,0);return S_OK;}
@@ -1351,6 +1352,17 @@ struct ProtectedFixture : DispatcherFixture {
         check(outcome.size()==43 && outcome.substr(0,11)=="reserved32-","one native ticket");
         return outcome.substr(11);
     }
+    void rangeEdit(const char* key,bool extend=false,const char* result="done32-") {
+        const auto id=reserve();
+        send("edit32",{{"text",""},{"key",key},{"extend",extend},{"recoveryId",id}});
+        endpoint->tick();
+        if (!result) {
+            expect("unknown",false,sequence);
+            reconnect(); proof("unknown",false); settle(id,false); return;
+        }
+        expect((std::string(result)+id).c_str(),true,sequence);
+        settle(id);
+    }
     void submit(const std::string& id) {
         send("edit32",{{"text","new"},{"key",""},{"extend",false},{"recoveryId",id}});
     }
@@ -1377,6 +1389,9 @@ void protectedDelivery32() {
     f.send("reserve32"); f.expect("occupied",false,f.sequence);
     f.settle(std::string(32,'0'),false); f.proof("done32-"+id);
     f.settle(id); f.proof("unverified",false);
+    f.reconnect(); f.settle(id); // successful write, release ACK lost
+    f.manager.alternate=&other; f.reconnect(); f.settle(id,false);
+    f.manager.alternate=nullptr; f.reconnect(); f.settle(id);
     f.submit(id); f.expect("unverified",false,f.sequence);
     check(f.m.text==L"new" && f.m.writeCalls==1 && !other.context.m.writeCalls,"no duplicate after ack");
     ProtectedFixture restarted; restarted.proof("unverified",false);
@@ -1387,7 +1402,11 @@ void protectedDelivery32() {
     unused.reconnect(); unused.proof("none32-"+abandoned);
     unused.submit(abandoned); unused.expect("unverified",false,unused.sequence);
     check(unused.m.writeCalls==0,"crash before transmission");
-    unused.settle(abandoned); unused.settle(abandoned);
+    unused.settle(abandoned); unused.reconnect(); unused.settle(abandoned);
+    unused.settle(id,false); restarted.settle(abandoned,false);
+    unused.manager.alternate=&other; unused.reconnect(); unused.settle(abandoned,false);
+    unused.manager.alternate=nullptr; unused.reconnect(); unused.settle(abandoned);
+    unused.proof("unverified",false);
     ProtectedFixture rejected;
     rejected.context.requestResult=E_ACCESSDENIED; rejected.context.retainUnexpectedCallback=true;
     const auto no=rejected.reserve(); rejected.submit(no); rejected.endpoint->tick();
@@ -1414,6 +1433,65 @@ void protectedDelivery32() {
     keys.send("proof32"); keys.expect(("none32-"+keyID).c_str(),true,4);
     keys.key(); keys.expect("unsupported",false,5);
     check(keys.untouched() && keyWorld.sends.empty() && keyWorld.chord.empty(),"no app handoff");
+}
+
+void protectedRanges32() {
+    memoryClipboard32={};
+    ProtectedFixture f;
+    f.context.synchronousEdit=true;
+    f.m.text=L"A\U0001f642中B"; f.m.first=f.m.last=3;
+    f.rangeEdit("Backspace");
+    check(f.m.text==L"A中B" && f.m.first==1 && f.m.last==1 && f.m.writeCalls==1,"scalar backspace");
+    f.rangeEdit("ArrowRight",true);
+    check(f.m.first==1 && f.m.last==2 && f.m.active==TF_AE_END,"selection span");
+    f.rangeEdit("CopyText");
+    check(memoryClipboard32.writes==1 && memoryClipboard32.value==L"中" && f.m.writeCalls==1,"copy only");
+    f.rangeEdit("Delete");
+    check(f.m.text==L"AB" && f.m.first==1 && f.m.last==1 && f.m.writeCalls==2,"delete selection");
+    f.rangeEdit("PasteText");
+    check(f.m.text==L"A中B" && f.m.first==2 && f.m.last==2 && f.m.writeCalls==3 && f.context.inserts==1,"plain paste once");
+    f.rangeEdit("Delete");
+    check(f.m.text==L"A中" && f.m.first==2 && f.m.last==2 && f.m.writeCalls==4,"forward delete");
+    f.rangeEdit("Delete",false,"none32-");
+    f.rangeEdit("CopyText",false,"none32-");
+    memoryClipboard32.busy=true;
+    f.rangeEdit("PasteText",false,"none32-");
+    memoryClipboard32.busy=false;
+    memoryClipboard32.value.assign(plainLimit+1,L'x');
+    f.rangeEdit("PasteText",false,"none32-");
+    check(f.m.writeCalls==4 && memoryClipboard32.writes==1,"refusal made no edits");
+    f.rangeEdit("SelectAll");
+    memoryClipboard32.value=L"甲乙";
+    f.rangeEdit("PasteText");
+    check(f.m.text==L"甲乙" && f.m.first==2 && f.m.last==2 && f.m.writeCalls==5,"replacement after refusal");
+    f.m.text=L"ab\rcd"; f.m.first=f.m.last=1;
+    f.rangeEdit("LineDown",true);
+    check(f.m.first==1 && f.m.last==4 && f.m.active==TF_AE_END,"extend to next line");
+    f.rangeEdit("LineStart");
+    check(f.m.first==3 && f.m.last==3,"line start");
+    f.rangeEdit("ArrowLeft");
+    check(f.m.first==2 && f.m.last==2 && f.m.writeCalls==5,"caret only");
+    f.rangeEdit("ArrowLeft",true);
+    check(f.m.first==1 && f.m.last==2 && f.m.active==TF_AE_START,"backward selection");
+    memoryClipboard32.failAfterEmpty=true;
+    f.rangeEdit("CopyText",false,nullptr);
+    check(memoryClipboard32.writes==2 && f.m.writeCalls==5,"clipboard partial, no new write");
+    memoryClipboard32={};
+    ProtectedFixture stopped;
+    stopped.m.text=L"ab"; stopped.context.synchronousEdit=true;
+    const auto token=stopped.reserve();
+    stopped.send("edit32",{{"text",""},{"key","Delete"},{"extend",false},{"recoveryId",token},
+        {"holdWindow",uint64_t(1)},{"hold",uint64_t(7)},{"holdStart",uint64_t(1)}});
+    stopped.expect(("none32-"+token).c_str(),true,stopped.sequence);
+    check(!stopped.context.requestCalls && !stopped.m.writeCalls,"stale hold cannot fall back");
+    ProtectedFixture swallowed;
+    swallowed.context.synchronousEdit=true; swallowed.m.text=L"ab"; swallowed.m.discardDeletion=true;
+    swallowed.rangeEdit("Delete",false,nullptr);
+    check(swallowed.m.text==L"ab" && swallowed.m.writeCalls==1,"discarded deletion has no success proof");
+    ProtectedFixture stationary;
+    stationary.context.synchronousEdit=true; stationary.m.text=L"ab"; stationary.m.discardSelection=true;
+    stationary.rangeEdit("ArrowRight",false,nullptr);
+    check(!stationary.m.first && stationary.context.setSelectionCalls==1,"discarded caret has no success proof");
 }
 
 struct PhysicalSink final : FakeCom<ITfCompositionSink> {
@@ -1789,7 +1867,7 @@ int main() {
         diagnosticsAreOptionalAndContentFree();diagnosticsDescribeLimitedRanges();
         focusedChildLease();failures();reentrantRevocation();readonlyStatusAndEpochs();
         eligibilityRevokesDelayedEdits();newBindingDoesNotReviveOldCallback();selectionReadReentrancy();continuousConfirmedText();
-        protectedDelivery32();physicalCommit32();
+        protectedDelivery32();physicalCommit32();protectedRanges32();
         terminalChecks();delayedApplicationCommandIsNotTerminal();singleParagraphEnter();dispatcherRequestCompletionPaths();requestReturnReentrancyKeepsOriginalLease();
         statusQueryReentrancyKeepsOriginalObservation();bindingQueryOutputsCannotTargetReentrantBinding();
         dispatcherDeleteFailuresStayUnknown();dispatcherDeleteReadbackAndRecovery();
@@ -1801,7 +1879,7 @@ int main() {
         heldKeysRequireTheOriginalFocusAtPickup();
         shortcutsAreScopedAndBalanced();hostKeysAreDeliveredOnlyAsKeys();hostKeysAreWithheldWhenNoLongerValid();hostKeyOutcomeIsUnknownUnlessObserved();
         check(moduleRefs==0,"module lifetime leak");
-        std::cout<<"PASS delivery32: sealed receipts, late callbacks, original document, physical single write\n";
+        std::cout<<"PASS delivery32: range readback, plain clipboard fixture, bound release ACK, sealed receipts, late callbacks, original document, physical single write\n";
         std::cout<<"PASS frontend edits: memory TSF, actual profile/thread eligibility queries, actual v2 dispatcher/status/epochs, "
             "A-B-A revocation, Unicode, selection/limited-range characterization, request/callback completion, "
             "delayed/reentrant revocation, write/post-write failure, independent delete readback and recovery, "

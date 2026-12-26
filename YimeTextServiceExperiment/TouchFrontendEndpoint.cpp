@@ -6,6 +6,8 @@
 #include "Installed18uArchitecture.h"
 #include <windows.h>
 #include <sddl.h>
+#include <inputscope.h>
+#include <cstring>
 #include <wrl/client.h>
 #include <nlohmann/json.hpp>
 #include <atomic>
@@ -286,7 +288,7 @@ const char* sessionRejection(const SessionIdentity& identity, const std::shared_
 
 // Navigation/deletion use Unicode scalar boundaries, not half a surrogate pair.
 HRESULT step(ITfRange* range, TfEditCookie cookie, int direction, td::Recorder* diagnostic = nullptr,
-             LONG* actualShift = nullptr) {
+             LONG* actualShift = nullptr, bool strict = false) {
     ComPtr<ITfRange> probe; HRESULT hr = range->Clone(&probe);
     observe(diagnostic, {td::Stage::Clone, hr, true}); if (FAILED(hr)) return hr;
     LONG moved = 0;
@@ -297,7 +299,17 @@ HRESULT step(ITfRange* range, TfEditCookie cookie, int direction, td::Recorder* 
     WCHAR text[2]{}; ULONG count = 0;
     hr = probe->GetText(cookie, 0, text, 2, &count);
     observe(diagnostic, {td::Stage::ProbeText, hr, true, 2, 0, count}); if (FAILED(hr)) return hr;
+    if (strict) {
+        if (count>2 || LONG(count)!=direction*moved) return E_UNEXPECTED;
+        if (count) {
+            const WCHAR near=direction<0 ? text[count-1] : text[0];
+            if ((IS_HIGH_SURROGATE(near) || IS_LOW_SURROGATE(near)) &&
+                !(count==2 && IS_HIGH_SURROGATE(text[0]) && IS_LOW_SURROGATE(text[1]))) return E_UNEXPECTED;
+        }
+    }
     int width = count == 2 && text[0] >= 0xd800 && text[0] <= 0xdbff && text[1] >= 0xdc00 && text[1] <= 0xdfff ? 2 : 1;
+    if (strict && !count) {if (actualShift) *actualShift=0; return S_OK;}
+    if (strict && count==2 && text[0]==L'\r' && text[1]==L'\n') width=2;
     if (direction < 0) hr = range->ShiftStart(cookie, -width, &moved, nullptr);
     else hr = range->ShiftEnd(cookie, width, &moved, nullptr);
     observe(diagnostic, {td::Stage::StepShift, hr, true, direction < 0 ? -width : width, moved, count, 0, width == 2});
@@ -651,6 +663,118 @@ HRESULT navigateRows(ITfContext* context, ComPtr<ITfRange>& caret, TfEditCookie 
     return caret->Collapse(cookie,target<at ? TF_ANCHOR_START : TF_ANCHOR_END);
 }
 
+
+// Only explicit plain-text operations. No content crosses the pipe or goes
+// into a receipt. The memory target never opens the Windows clipboard.
+constexpr ULONG plainLimit = 4096;
+bool validPlain(const std::wstring& value) noexcept {
+    return !value.empty() && value.size()<=plainLimit &&
+        value.find(L'\0')==std::wstring::npos && value.find(L'\ufffc')==std::wstring::npos &&
+        WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),
+            static_cast<int>(value.size()),nullptr,0,nullptr,nullptr)>0;
+}
+bool readPlainRange(ITfRange* range,TfEditCookie cookie,std::wstring& value) {
+    ComPtr<ITfRange> copy;
+    if (range->Clone(&copy)!=S_OK || !copy) return false;
+    WCHAR buf[plainLimit]; ULONG count=0; BOOL empty=FALSE;
+    if (copy->GetText(cookie,TF_TF_MOVESTART,buf,plainLimit,&count)!=S_OK ||
+        !count || count>plainLimit || copy->IsEmpty(cookie,&empty)!=S_OK || !empty) return false;
+    value.assign(buf,count);
+    return validPlain(value);
+}
+#ifdef YIME_TOUCH_FRONTEND_MEMORY_TEST
+struct MemoryClipboard32 {
+    std::wstring value;
+    bool busy=false, failAfterEmpty=false;
+    unsigned writes=0;
+};
+MemoryClipboard32 memoryClipboard32;
+#else
+bool readOpenText(std::wstring& value) {
+    HANDLE h=GetClipboardData(CF_UNICODETEXT);
+    if (!h) return false;
+    const SIZE_T size=GlobalSize(h)/sizeof(WCHAR);
+    const auto* first=static_cast<const WCHAR*>(GlobalLock(h));
+    if (!first) return false;
+    struct Unlock {HANDLE h; ~Unlock(){GlobalUnlock(h);}} unlock{h};
+    const auto* limit=first+(std::min)(size,SIZE_T(plainLimit+1));
+    const auto* end=std::find(first,limit,L'\0');
+    if (end==limit || end==first) return false;
+    value.assign(first,end);
+    return validPlain(value);
+}
+bool copyAllowed(Lease& lease,TfEditCookie cookie,ITfRange* range) {
+    if (GetWindowLongPtrW(lease.focus,GWL_STYLE)&ES_PASSWORD) {
+        WCHAR cls[32]{};
+        if (!GetClassNameW(lease.focus,cls,32) || !_wcsicmp(cls,L"Edit") || !_wcsnicmp(cls,L"RichEdit",8)) return false;
+    }
+    constexpr GUID scopeID={0x1713dd5a,0x68e7,0x4a5b,{0x9a,0xf6,0x59,0x2a,0x59,0x5c,0x77,0x8d}};
+    ComPtr<ITfReadOnlyProperty> prop;
+    if (lease.context->GetAppProperty(scopeID,&prop)!=S_OK || !prop) return false;
+    VARIANT v{}; const HRESULT hr=prop->GetValue(cookie,range,&v);
+    ComPtr<ITfInputScope> scope;
+    if (hr==S_OK && v.vt==VT_UNKNOWN && v.punkVal) v.punkVal->QueryInterface(IID_PPV_ARGS(&scope));
+    const bool unspecified=(hr==S_FALSE || hr==S_OK) && v.vt==VT_EMPTY;
+    VariantClear(&v);
+    if (!scope) return unspecified;
+    InputScope* list=nullptr; UINT count=0;
+    bool ok=scope->GetInputScopes(&list,&count)==S_OK && (!count || list);
+    for (UINT i=0;ok && i<count;++i)
+        if (list[i]==IS_PASSWORD || list[i]==IS_NUMERIC_PASSWORD || list[i]==IS_PRIVATE) ok=false;
+    CoTaskMemFree(list);
+    return ok;
+}
+#endif
+bool transferPlain32(Lease& lease,bool copy,std::wstring& value,bool& changed) {
+    if (!lease.valid()) return false;
+#ifdef YIME_TOUCH_FRONTEND_MEMORY_TEST
+    auto& clip=memoryClipboard32;
+    if (clip.busy) return false;
+    if (!copy) {value=clip.value;return validPlain(value);}
+    changed=true; ++clip.writes; clip.value.clear();
+    if (clip.failAfterEmpty) return false;
+    clip.value=value;
+    return clip.value==value;
+#else
+    if (!OpenClipboard(lease.focus)) return false;
+    struct Close {bool opened=true; ~Close(){if(opened) CloseClipboard();}
+        bool finish(){opened=false;return CloseClipboard()!=FALSE;}} close;
+    if (!copy) return readOpenText(value) && close.finish();
+    const auto bytes=(value.size()+1)*sizeof(WCHAR);
+    HGLOBAL h=GlobalAlloc(GMEM_MOVEABLE,bytes);
+    if (!h) return false;
+    void* p=GlobalLock(h);
+    if (!p) {GlobalFree(h);return false;}
+    memcpy(p,value.c_str(),bytes); GlobalUnlock(h);
+    if (!lease.valid()) {GlobalFree(h);return false;}
+    changed=true;
+    if (!EmptyClipboard() || !lease.valid() || !SetClipboardData(CF_UNICODETEXT,h)) {
+        GlobalFree(h);return false;
+    }
+    std::wstring actual;
+    return readOpenText(actual) && actual==value && close.finish();
+#endif
+}
+bool selectionMatches32(ITfContext* context,TfEditCookie cookie,ITfRange* expected,TfActiveSelEnd active) {
+    TF_SELECTION actual{}; ULONG count=0;
+    HRESULT hr=context->GetSelection(cookie,TF_DEFAULT_SELECTION,1,&actual,&count);
+    ComPtr<ITfRange> r; r.Attach(actual.range);
+    LONG first=1,last=1; BOOL empty=FALSE;
+    return hr==S_OK && count==1 && r && !actual.style.fInterimChar &&
+        r->CompareStart(cookie,expected,TF_ANCHOR_START,&first)==S_OK && !first &&
+        r->CompareEnd(cookie,expected,TF_ANCHOR_END,&last)==S_OK && !last &&
+        r->IsEmpty(cookie,&empty)==S_OK && (empty || active==TF_AE_NONE || active==actual.style.ase);
+}
+
+bool verifyPaste32(ITfContext* context,TfEditCookie cookie,ITfRange* inserted,
+                   const std::wstring& value,bool selected) noexcept {
+    if (selected) return selectionMatches32(context,cookie,inserted,TF_AE_NONE);
+    try {
+        std::wstring actual;
+        return readPlainRange(inserted,cookie,actual) && actual==value;
+    } catch (...) {return false;}
+}
+
 class Edit final : public ITfEditSession {
 public:
     Edit(std::shared_ptr<Lease> lease, std::wstring text, std::string key, bool extend)
@@ -661,6 +785,9 @@ public:
         YimeModuleAddRef();
     }
     ~Edit() { YimeModuleRelease(); }
+    void hold(HoldContact contact,HANDLE peer,HHOOK observer) noexcept {
+        hold_=contact; peer_=peer; observer_=observer;
+    }
     STDMETHODIMP QueryInterface(REFIID iid, void** out) override {
         if (!out) return E_POINTER; *out = nullptr;
         if (iid != __uuidof(IUnknown) && iid != __uuidof(ITfEditSession)) return E_NOINTERFACE;
@@ -676,13 +803,14 @@ public:
         lease_->noOp = Lease::NoOp::None;
         observe(diagnostic, {td::Stage::Callback});
         // This check is deliberately inside the actual edit callback.
-        if (lease_->valid(diagnostic)) { lease_->attempted = true; hr = apply(cookie); }
+        if (lease_->valid(diagnostic) && live()) { lease_->attempted = true; hr = apply(cookie); }
         lease_->outcome = hr; lease_->completed = true;
         // Only a completed, successful native TSF write supplies this proof.
         // A failed/partial callback might still have affected the document.
         if (completion_) {
             completion_->running=false;
-            if (!lease_->attempted || (hr==S_OK && lease_->noOp!=Lease::NoOp::None))
+            if (!lease_->attempted || (hr==S_OK && lease_->noOp!=Lease::NoOp::None) ||
+                (completion_->guarded && !changed_ && hr!=S_OK))
                 completion_->evidence=Completion::Evidence::BeforeDispatch;
             else if (hr==S_OK) completion_->evidence=Completion::Evidence::AppliedTSF;
         }
@@ -690,6 +818,15 @@ public:
         return hr;
     }
 private:
+    // Set before an external effect or from the shared insertion observer
+    // immediately on return, even on HRESULT failure. Never retry partial work.
+    bool changed_=false;
+    HoldContact hold_{};
+    HANDLE peer_=nullptr;
+    HHOOK observer_=nullptr;
+    bool live() const noexcept {
+        return !hold_.token || (lease_->active && liveContact(hold_,peer_,observer_));
+    }
     HRESULT apply(TfEditCookie cookie) noexcept {
         auto* context = lease_->context.Get();
         auto* diagnostic = &lease_->diagnostic;
@@ -706,13 +843,14 @@ private:
                     case CommitStep::Query:
                         observe(diagnostic, {td::Stage::QueryInsert, result, true}); break;
                     case CommitStep::Insert:
+                        changed_=true;
                         observe(diagnostic, {td::Stage::InsertTextAtSelection, result, true}); break;
                     case CommitStep::Collapse:
                         observe(diagnostic, {td::Stage::Collapse, result, true, 0, 0, 0, 0, TF_ANCHOR_END}); break;
                     case CommitStep::Select:
                         observe(diagnostic, {td::Stage::SetSelection, result, true, 1, 0, 0, TF_AE_NONE}); break;
                     }
-                }, inside);
+                }, inside, key_=="PasteText" ? verifyPaste32 : nullptr);
         };
         if (!text_.empty()) return commit(text_,false);
         TF_SELECTION selection{}; ULONG fetched = 0;
@@ -721,11 +859,32 @@ private:
             static_cast<uint64_t>(selection.style.ase), selection.style.fInterimChar});
         ComPtr<ITfRange> range; range.Attach(selection.range);
         if (hr != S_OK || fetched != 1 || !range) return FAILED(hr) ? hr : E_FAIL;
-        auto select = [&](ITfRange* r, TfActiveSelEnd end) {
+        const bool guarded=completion_ && completion_->guarded;
+        if (guarded && selection.style.fInterimChar) return E_ABORT;
+        if (guarded && (key_=="CopyText" || key_=="PasteText")) {
+            try {
+                const bool copy=key_=="CopyText";
+                std::wstring value;
+                if (copy) {
+#ifndef YIME_TOUCH_FRONTEND_MEMORY_TEST
+                    if (!copyAllowed(*lease_,cookie,range.Get())) return E_ABORT;
+#endif
+                    if (!readPlainRange(range.Get(),cookie,value)) return E_ABORT;
+                }
+                if (!selectionMatches32(context,cookie,range.Get(),selection.style.ase) ||
+                    !transferPlain32(*lease_,copy,value,changed_) || !lease_->valid()) return E_ABORT;
+                if (!selectionMatches32(context,cookie,range.Get(),selection.style.ase)) return E_ABORT;
+                return copy ? S_OK : commit(value,false);
+            } catch (...) {return E_OUTOFMEMORY;}
+        }
+        auto select = [&](ITfRange* r, TfActiveSelEnd end) -> HRESULT {
             if (!lease_->valid(diagnostic)) return E_ABORT;
             TF_SELECTION value{}; value.range = r; value.style.ase = end; value.style.fInterimChar = FALSE;
+            if (!changed_ && !live()) return E_ABORT;
+            changed_=true;
             const HRESULT result = context->SetSelection(cookie, 1, &value);
             observe(diagnostic, {td::Stage::SetSelection, result, true, 1, 0, 0, static_cast<uint64_t>(end)});
+            if (guarded && result==S_OK && (!lease_->valid() || !selectionMatches32(context,cookie,r,end))) return E_UNEXPECTED;
             return result;
         };
         auto collapse = [&](ITfRange* r, TfAnchor anchor) {
@@ -774,7 +933,7 @@ private:
             lease_->noOp = Lease::NoOp::NavigationLimit;
             return S_OK;
         };
-        if (lineNavigation(key_)) {
+        if (lineNavigation(key_) && !extend_) {
             if (collapse(range.Get(),selection.style.ase==TF_AE_START?TF_ANCHOR_START:TF_ANCHOR_END)!=S_OK) return E_FAIL;
             bool changed=false;
             if (navigateRows(context,range,cookie,key_,diagnostic,changed)!=S_OK) return E_FAIL;
@@ -784,8 +943,8 @@ private:
         }
         if (key_ == "SelectAll") {
             ComPtr<ITfRange> start, end;
-            hr = context->GetStart(cookie, &start); if (FAILED(hr)) return hr;
-            hr = context->GetEnd(cookie, &end); if (FAILED(hr)) return hr;
+            hr = context->GetStart(cookie, &start); if (hr!=S_OK || !start) return E_FAIL;
+            hr = context->GetEnd(cookie, &end); if (hr!=S_OK || !end) return E_FAIL;
             hr = start->ShiftEndToRange(cookie, end.Get(), TF_ANCHOR_END);
             observe(diagnostic, {td::Stage::ExtendRange, hr, true});
             return SUCCEEDED(hr) ? select(start.Get(), TF_AE_END) : hr;
@@ -794,8 +953,8 @@ private:
             if (empty) {
                 ComPtr<ITfRange> edge; hr = clone(range.Get(), &edge); if (FAILED(hr)) return hr;
                 LONG moved = 0;
-                hr = step(edge.Get(), cookie, key_ == "Backspace" ? -1 : 1, diagnostic, &moved);
-                if (FAILED(hr)) return hr;
+                hr = step(edge.Get(), cookie, key_ == "Backspace" ? -1 : 1, diagnostic, &moved, guarded);
+                if (hr!=S_OK) return E_FAIL;
                 if (!moved) {
                     // A store may refuse movement even away from its boundary.
                     // Only a verified boundary can be a successful no-op.
@@ -826,25 +985,33 @@ private:
                 if (hr != S_OK || empty) return E_UNEXPECTED;
             }
             if (!lease_->valid(diagnostic)) return E_ABORT;
+            if (!live()) return E_ABORT;
+            changed_=true;
             hr = range->SetText(cookie, 0, L"", 0);
             observe(diagnostic, {td::Stage::SetText, hr, true, 0, 0, 0, 0, 1}); if (FAILED(hr)) return hr;
+            if (guarded && (hr!=S_OK || !lease_->valid() ||
+                range->IsEmpty(cookie,&empty)!=S_OK || !empty)) return E_UNEXPECTED;
             hr = collapse(range.Get(), TF_ANCHOR_START);
-            return SUCCEEDED(hr) ? select(range.Get(), TF_AE_END) : hr;
+            return hr==S_OK ? select(range.Get(), TF_AE_END) : hr;
         }
         const bool back = key_ == "ArrowLeft" || key_ == "Home";
         ComPtr<ITfRange> caret; hr = clone(range.Get(), &caret); if (FAILED(hr)) return hr;
         TfAnchor active = selection.style.ase == TF_AE_START ? TF_ANCHOR_START : TF_ANCHOR_END;
         hr = collapse(caret.Get(), extend_ ? active : back ? TF_ANCHOR_START : TF_ANCHOR_END);
         if (FAILED(hr)) return hr;
-        if (key_ == "Home" || key_ == "End") {
+        if (lineNavigation(key_) && extend_) {
+            bool changed=false;
+            if (navigateRows(context,caret,cookie,key_,diagnostic,changed)!=S_OK) return E_FAIL;
+            if (!changed) return stationary();
+        } else if (key_ == "Home" || key_ == "End") {
             // Defined as document boundaries for this TSF route, independent of visual wrapping.
             caret.Reset(); hr = back ? context->GetStart(cookie, &caret) : context->GetEnd(cookie, &caret);
         } else if (empty || extend_) {
             LONG moved=0;
-            hr = step(caret.Get(), cookie, back ? -1 : 1, diagnostic, &moved);
+            hr = step(caret.Get(), cookie, back ? -1 : 1, diagnostic, &moved, guarded);
             if (hr==S_OK && !moved) return stationary();
         }
-        if (FAILED(hr)) return hr;
+        if (hr!=S_OK || !caret) return E_FAIL;
         if (!extend_) return select(caret.Get(), TF_AE_END);
         ComPtr<ITfRange> anchor; hr = clone(range.Get(), &anchor); if (FAILED(hr)) return hr;
         hr = collapse(anchor.Get(), active == TF_ANCHOR_START ? TF_ANCHOR_END : TF_ANCHOR_START);
@@ -871,6 +1038,8 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
     HostKey hostKey;
     HHOOK pressObserver = nullptr;
     std::shared_ptr<Completion> receipt;
+    // One bounded tombstone for a lost ACK. Never visible as edit evidence.
+    std::shared_ptr<Completion> released;
     // A reservation may outlive a frontend crash between durable begin and
     // submission. Its revoked lease cannot dispatch. It cannot replace a write.
     std::shared_ptr<Completion> unused;
@@ -1215,10 +1384,11 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         if (op=="reserve32" || op=="proof32" || op=="settle32") {
             const bool ack=op=="settle32";
             require(q.size()==(ack ? 6u : 5u));
-            const auto saved=receipt ? receipt : unused;
+            const auto live=receipt ? receipt : unused;
+            const auto saved=live ? live : (ack ? released : nullptr);
             const auto why=sessionRejection(identity,requestLease,q);
             if (lease!=requestLease) return;
-            if (why || !requestLease || !requestLease->active || identity.rejection(q) || saved!=(receipt ? receipt : unused)) {
+            if (why || !requestLease || !requestLease->active || identity.rejection(q) || live!=(receipt ? receipt : unused) || (!live && ack && saved!=released)) {
                 reply(false,"unverified"); return;
             }
             if (op=="reserve32") {
@@ -1238,12 +1408,6 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
                 unused=token;
                 reply(true,("reserved32-"+id).c_str()); return;
             }
-            if (ack && !saved) {
-                // Idempotent cleanup after lost ACK, never a completion proof.
-                const auto id=q.at("recoveryId").get<std::string>();
-                require(id.size()==32 && id.find_first_not_of("0123456789abcdef")==std::string::npos);
-                reply(true,("settled32-"+id).c_str()); return;
-            }
             if (!saved || !saved->guarded || saved->root!=requestLease->window ||
                 saved->focus!=requestLease->focus || saved->document.Get()!=requestLease->document.Get() ||
                 saved->context.Get()!=requestLease->context.Get()) {
@@ -1254,6 +1418,8 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             }
             if (!saved->finished() || q.at("recoveryId")!=saved->id) { reply(false,"unverified"); return; }
             if (requestLease->completion==saved) requestLease->completion.reset();
+            auto previous=std::move(released);
+            released=saved;
             receipt.reset(); unused.reset();
             reply(true,("settled32-"+saved->id).c_str()); return;
         }
@@ -1266,8 +1432,8 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             receipt=std::move(unused);
             requestLease->completion=receipt;
             requestLease->attempted=requestLease->completed=false;
-            if (identity.rejection(q) || !requestLease->active || op=="key" || (!q.value("extend",false) &&
-                 (hostKeyCode(q.value("key",std::string{})) || shortcutFor(q.value("key",std::string{})).target))) {
+            if (identity.rejection(q) || !requestLease->active || op=="key" ||
+                shortcutFor(q.value("key",std::string{})).target) {
                 // No application-level completion capability. Never inject.
                 receipt->evidence=Completion::Evidence::BeforeDispatch;
                 reply(true,receipt->result().c_str()); return;
@@ -1395,7 +1561,20 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
             keys.send(vk, tag, true);
             closeAfterWrite = true; reply(false, "unknown"); return;
         }
-        require(op == "edit" && q.size() == 8);
+        HoldContact contact;
+        if (guarded && q.size()==11) {
+            const auto name=q.at("key").get<std::string>();
+            require(name=="ArrowLeft" || name=="ArrowRight" || name=="LineUp" ||
+                    name=="LineDown" || name=="Backspace" || name=="Delete");
+            require(q.at("holdWindow").is_number_unsigned() && q.at("hold").is_number_unsigned() &&
+                    q.at("holdStart").is_number_unsigned());
+            contact={reinterpret_cast<HWND>(q.at("holdWindow").get<uint64_t>()),
+                     q.at("hold").get<uint64_t>(),q.at("holdStart").get<uint64_t>()};
+            if (!contact.token || !keys.live(contact,peer,pressObserver)) {
+                receipt->evidence=Completion::Evidence::BeforeDispatch;
+                reply(true,receipt->result().c_str());return;
+            }
+        } else require(op == "edit" && q.size() == 8);
         const auto text = q.at("text").get<std::string>();
         auto key = q.at("key").get<std::string>();
         const bool extend = q.at("extend").get<bool>();
@@ -1404,8 +1583,9 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         if (!text.empty()) { require(!extend); content = wide(text); }
         else {
             require(key == "Enter" || key == "Tab" || key == "Backspace" || key == "Delete" || key == "ArrowLeft" || key == "ArrowRight" || key == "Home" || key == "End" || key == "SelectAll" ||
-                lineNavigation(key) || !pairMarks(key).empty());
-            require(!extend || key == "ArrowLeft" || key == "ArrowRight" || key == "Home" || key == "End");
+                lineNavigation(key) || !pairMarks(key).empty() || (guarded && (key=="CopyText" || key=="PasteText")));
+            require(!extend || key == "ArrowLeft" || key == "ArrowRight" || key == "Home" || key == "End" ||
+                (guarded && (key=="LineUp" || key=="LineDown")));
             // One paragraph mark. A text store may interpret CR and LF as
             // separate breaks. Leave file line-ending conversion to the host.
             if (key == "Enter") content = L"\r";
@@ -1416,6 +1596,7 @@ struct TouchFrontendEndpoint::Impl : std::enable_shared_from_this<TouchFrontendE
         // the endpoint lease. Observe and complete only this original request.
         requestLease->completed = requestLease->attempted = false; requestLease->outcome = E_PENDING;
         auto* edit = new Edit(requestLease, std::move(content), key, extend);
+        if (contact.token) edit->hold(contact,peer,pressObserver);
         phase = Phase::Editing;
         HRESULT result = E_FAIL;
         const HRESULT request = requestLease->context->RequestEditSession(client, edit, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &result);

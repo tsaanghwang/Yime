@@ -474,6 +474,7 @@ if(YIME_18U_PRODUCT_REGISTRATION)
     # Pure diagnostic serializers only: no Windows/TSF/registry operations.
     add_executable(Yime18uInputAbortDiagnosticTests tests/InputAbortDiagnosticTests.cpp)
     target_compile_features(Yime18uInputAbortDiagnosticTests PRIVATE cxx_std_17)
+    target_compile_options(Yime18uInputAbortDiagnosticTests PRIVATE /utf-8)
     add_executable(Yime18uActionFailureObservationTests tests/ActionFailureObservationTests.cpp)
     target_compile_features(Yime18uActionFailureObservationTests PRIVATE cxx_std_17)
 endif()

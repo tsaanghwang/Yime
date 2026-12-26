@@ -72,12 +72,15 @@ func readSlot(buf []byte) (hostTarget, string, bool) {
 		return hostTarget{}, "", true
 	}
 	t := hostTarget{uintptr(binary.LittleEndian.Uint64(buf[23:])), uintptr(binary.LittleEndian.Uint64(buf[31:])), binary.LittleEndian.Uint32(buf[39:]), binary.LittleEndian.Uint32(buf[43:])}
-	if t.Window == 0 || t.Focus == 0 || t.Process == 0 || t.Thread == 0 || bytes.Equal(buf[7:23], make([]byte, 16)) || !bytes.Equal(buf, slot("YIME3-P", t, buf[7:23])) {
+	if t.Window == 0 || t.Focus == 0 || t.Process == 0 || t.Thread == 0 || bytes.Equal(buf[7:23], make([]byte, 16)) || (!bytes.Equal(buf, slot("YIME3-P", t, buf[7:23])) && !bytes.Equal(buf, slot("YIME3-R", t, buf[7:23]))) {
 		return hostTarget{}, "", false
 	}
 	return t, hex.EncodeToString(buf[7:23]), true
 }
 func (d *diskDelivery) begin(t hostTarget, reserved string) (string, error) {
+	if len(d.pending) == slotSize && d.pending[:7] == "YIME3-R" {
+		return "", os.ErrInvalid
+	}
 	if d.record == nil {
 		// No initially empty file on idle launch. CREATE_NEW rejects a race.
 		f, err := exclusiveFile(d.path, syscall.CREATE_NEW)
@@ -103,6 +106,22 @@ func (d *diskDelivery) begin(t hostTarget, reserved string) (string, error) {
 	return hex.EncodeToString(id[:]), nil
 }
 
+// R is a durable, release-only obligation. Never reuse this slot for a new
+// operation (even on a different host) until the original endpoint has ACKed.
+func (d *diskDelivery) stageRelease(target hostTarget, id string) error {
+	raw, err := hex.DecodeString(id)
+	if err != nil || len(raw) != 16 || d.record == nil || d.pending != string(slot("YIME3-P", target, raw)) {
+		return os.ErrInvalid
+	}
+	next := string(slot("YIME3-R", target, raw))
+	if err = d.write(next); err != nil {
+		_ = d.write(d.pending)
+		return err
+	}
+	d.pending = next
+	return nil
+}
+
 func (d *diskDelivery) settle() error {
 	if d.record == nil {
 		return os.ErrInvalid
@@ -112,6 +131,7 @@ func (d *diskDelivery) settle() error {
 		_ = d.write(d.pending)
 		return err
 	}
+	d.pending = ""
 	return nil
 }
 
@@ -157,6 +177,11 @@ func runGuard(dir string, g *deliveryGate) func() {
 		g.store = d
 		if id != "" {
 			d.pending = string(buf[:n])
+			if d.pending[:7] == "YIME3-R" {
+				g.unreleasedID, g.unreleasedTarget = id, t
+				g.last = "等待原正文确认释放，旧操作不会重发"
+				return closeGuard
+			}
 			g.pause(false)
 			g.reviewTarget = t
 			g.recoveryID = id

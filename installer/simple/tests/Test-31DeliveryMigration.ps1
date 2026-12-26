@@ -61,6 +61,12 @@ try{
     [IO.File]::WriteAllBytes($rec,$pending)
     Assert-MigrationCase $false
     if([Convert]::ToBase64String([IO.File]::ReadAllBytes($rec)) -cne [Convert]::ToBase64String($pending)){throw 'Changed pending record'}
+    [Text.Encoding]::ASCII.GetBytes('YIME3-R').CopyTo($pending,0)
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{$sha.ComputeHash($pending,0,47).CopyTo($pending,47)}finally{$sha.Dispose()}
+    [IO.File]::WriteAllBytes($rec,$pending)
+    Assert-MigrationCase $false
+    if([Convert]::ToBase64String([IO.File]::ReadAllBytes($rec)) -cne [Convert]::ToBase64String($pending)){throw 'Changed release obligation'}
     $slot[78]=$slot[78] -bxor 1
     [IO.File]::WriteAllBytes($rec,$slot)
     Assert-MigrationCase $false

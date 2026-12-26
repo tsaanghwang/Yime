@@ -57,6 +57,7 @@ function Open-DeliveryMigrationGuard([string]$Directory,[switch]$ReserveOwner){
             if($bytes.Length -eq 7 -and $header -ceq 'YIME2-P'){
                 throw 'test.30: pending operation without verifiable identity. Migration blocked. Preserve the original state.'
             }
+            if($header -ceq 'YIME3-R'){throw 'Delivery settled but host release pending. Preserve the record and return to the original document.'}
             # Compare the complete canonical settled slot, including checksum.
             $clear=[byte[]]::new(79)
             [Text.Encoding]::ASCII.GetBytes('YIME3-C').CopyTo($clear,0)

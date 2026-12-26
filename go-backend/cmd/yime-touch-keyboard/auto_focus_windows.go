@@ -95,12 +95,9 @@ func (a *ui) pollAutoFocus(now time.Time) {
 				a.host.pending.terminal = true
 				if r.confirm != nil && r.confirm == a.host.pending && a.canContinue() && len(a.review.held) == 0 && len(a.nativeCN.contacts) == 0 {
 					a.resumeAutoFocus(r.confirm)
-					if !a.host.blocked {
-						if c, ok := r.client.(interface{ ReleaseTerminal(string) error }); ok {
-							if c.ReleaseTerminal(r.reviewID) != nil {
-								a.host.unreleasedID, a.host.unreleasedTarget = r.reviewID, r.target
-								a.status = "核对已结算，宿主尚未确认释放；不重发"
-							}
+					if !a.host.blocked && a.host.unreleasedID != "" {
+						if err := a.host.finishRelease(r.target, sessionRelease(r.client)); err != nil {
+							a.status = err.Error()
 						}
 					}
 				}
@@ -120,7 +117,10 @@ func (a *ui) pollAutoFocus(now time.Time) {
 			} else {
 				a.hostBusy = true
 				a.cancel()
-				err := a.host.bindAutomatic(current)
+				err := a.host.finishRelease(current, sessionRelease(r.client))
+				if err == nil {
+					err = a.host.bindAutomatic(current)
+				}
 				if err == nil {
 					a.tsf = r.client
 					a.traceUI("adopt")
@@ -130,7 +130,12 @@ func (a *ui) pollAutoFocus(now time.Time) {
 					if a.tsf != r.client {
 						go r.client.Close()
 					}
-					a.loseHostFocus("输入会话建立失败；等待新的目标状态")
+					if a.host.unreleasedID != "" {
+						a.loseHostFocus("请返回原正文完成证据释放；未发送")
+						a.touchMessage = a.status
+					} else {
+						a.loseHostFocus("输入会话建立失败；等待新的目标状态")
+					}
 				} else {
 					a.host.last = "已跟随当前正文；仅确认后的文字通过 TSF 提交"
 					a.status = a.host.last
@@ -356,4 +361,11 @@ func (a *ui) reviewUp(id uint32, x, y int32) bool {
 	}
 	a.invalidate()
 	return true
+}
+
+func sessionRelease(client frontendSession) func(string) error {
+	if c, ok := client.(interface{ ReleaseTerminal(string) error }); ok {
+		return c.ReleaseTerminal
+	}
+	return nil
 }

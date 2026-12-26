@@ -217,7 +217,7 @@ type heldKeySession interface {
 	HeldKey(key string, window, token, started, action uint64) error
 }
 
-func (a *ui) sendHeldKey(h *fourHold, key string) error {
+func (a *ui) sendHeldKey(h *fourHold, key string, extend bool) error {
 	// hostSink pumped the queue again. A release can have arrived since
 	// validation, and the same contact ID may have been reused.
 	client, ok := a.tsf.(heldKeySession)
@@ -226,7 +226,16 @@ func (a *ui) sendHeldKey(h *fourHold, key string) error {
 	}
 	result := make(chan error, 1)
 	window, action := uint64(a.h), a.edits.action
-	go func() { result <- client.HeldKey(key, window, uint64(h.token), uint64(h.started), action) }()
+	if a.host.reserve != nil {
+		c, ok := client.(*tsffrontend.Client)
+		if !ok {
+			return tsffrontend.ErrHoldStopped
+		}
+		id, token, start := a.host.recoveryID, uint64(h.token), uint64(h.started)
+		go func() { result <- c.HeldReserved(id, key, extend, window, token, start, action) }()
+	} else {
+		go func() { result <- client.HeldKey(key, window, uint64(h.token), uint64(h.started), action) }()
+	}
 	pump := time.NewTicker(2 * time.Millisecond)
 	defer pump.Stop()
 	for {

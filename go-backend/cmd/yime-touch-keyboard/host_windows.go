@@ -62,7 +62,11 @@ func (a *ui) sendInstalledEdit(t hostTarget, o tk.Output) error {
 		if !ok || a.host.store == nil || a.host.recoveryID == "" {
 			return hostEditNotSent{fmt.Errorf("交付编号未就绪")}
 		}
-		err = c.EditReserved(a.host.recoveryID, text, key, extend, a.edits.action)
+		if a.sendingHold != nil {
+			err = a.sendHeldKey(a.sendingHold, key, extend)
+		} else {
+			err = c.EditReserved(a.host.recoveryID, text, key, extend, a.edits.action)
+		}
 	} else if text == "" && !extend && tsffrontend.HostKey(key) {
 		err = a.sendKey(key)
 	} else {

@@ -31,6 +31,7 @@ type deliveryTicket struct {
 // Only the installed four-board frontend attaches a persistent store.
 type deliveryStore interface {
 	begin(hostTarget, string) (string, error)
+	stageRelease(hostTarget, string) error
 	settle() error
 }
 
@@ -100,6 +101,34 @@ func (g *deliveryGate) invalidate(reason string) {
 	g.target = hostTarget{}
 	g.last = reason
 }
+func (g *deliveryGate) recordSettlement(target hostTarget) error {
+	// Standalone tests have no native endpoint or reservation.
+	if g.reserve == nil {
+		return g.store.settle()
+	}
+	if g.unreleasedID != "" || g.recoveryID == "" {
+		return tsffrontend.ErrUnverified
+	}
+	if err := g.store.stageRelease(target, g.recoveryID); err != nil {
+		return err
+	}
+	g.unreleasedID, g.unreleasedTarget = g.recoveryID, target
+	return nil
+}
+
+// A cleanup may only free the matching receipt. It can never submit an edit.
+func (g *deliveryGate) finishRelease(target hostTarget, release func(string) error) error {
+	if g.unreleasedID == "" {
+		return nil
+	}
+	if g.blocked || g.store == nil || release == nil || target != g.unreleasedTarget || target != g.current() ||
+		release(g.unreleasedID) != nil || g.store.settle() != nil {
+		return errors.New("已结算，等待原正文确认释放；不重发")
+	}
+	g.unreleasedID, g.unreleasedTarget = "", hostTarget{}
+	return nil
+}
+
 func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 	if g.inFlight || !g.valid(t) {
 		return fmt.Errorf("目标或焦点世代已失效；取消本次输出，请重新绑定")
@@ -112,20 +141,18 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 	g.inFlight = true
 	defer func() { g.inFlight = false }()
 	if g.store != nil {
+		if err := g.finishRelease(t.target, g.release); err != nil || !g.valid(t) {
+			g.invalidate("请返回原正文完成证据释放；未发送")
+			return hostEditNotSent{errors.New(g.last)}
+		}
 		var reserved string
 		if g.reserve != nil {
-			_, key, extend, err := tsfEdit(o)
-			if err != nil || (!extend && tsffrontend.HostKey(key)) {
+			text, key, extend, err := tsfEdit(o)
+			_, _, capErr := tsffrontend.ProtectedEdit(text, key, extend)
+			if err != nil || capErr != nil {
 				g.noteOutcome(o, "明确未发送")
 				g.last = tsffrontend.ErrNoTerminalCapability.Error()
 				return tsffrontend.ErrNoTerminalCapability
-			}
-			if g.unreleasedID != "" && g.unreleasedTarget == t.target && g.release != nil {
-				if err := g.release(g.unreleasedID); err != nil {
-					g.invalidate("宿主尚未释放旧证据，未发送")
-					return hostEditNotSent{errors.New(g.last)}
-				}
-				g.unreleasedID = ""
 			}
 			reserved, err = g.reserve()
 			if err != nil || reserved == "" || !g.valid(t) {
@@ -146,22 +173,16 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 	// No deferred settlement: a panic or process exit must leave the record.
 	err := g.dispatch(t, o)
 	if !g.blocked && g.store != nil {
-		if saveErr := g.store.settle(); saveErr != nil {
+		if saveErr := g.recordSettlement(t.target); saveErr != nil {
 			g.pause(false)
 			g.reviewTarget = t.target
 			g.last = "交付记录结算失败，已暂停"
 			return fmt.Errorf("%s: %w", g.last, saveErr)
 		}
-		id := g.recoveryID
 		g.recoveryID = ""
-		var noOp hostActionSettled
-		confirmedNoOp := errors.As(err, &noOp) && noOp.error == tsffrontend.ErrNotExecuted
-		if g.release != nil && (err == nil || err == tsffrontend.ErrNotExecuted || confirmedNoOp) {
-			if ackErr := g.release(id); ackErr != nil {
-				g.unreleasedID, g.unreleasedTarget = id, t.target
-				g.invalidate("已结算，宿主释放证据未确认；请重新连接，不重发")
-				return hostActionSettled{errors.New(g.last)}
-			}
+		if ackErr := g.finishRelease(t.target, g.release); ackErr != nil {
+			g.invalidate(ackErr.Error())
+			return hostActionSettled{ackErr}
 		}
 	}
 	return err
@@ -309,7 +330,7 @@ func (g *deliveryGate) acknowledge(e *reviewEvent) bool {
 		return false
 	}
 	if g.store != nil {
-		if err := g.store.settle(); err != nil {
+		if err := g.recordSettlement(g.reviewTarget); err != nil {
 			g.last = "核对记录写入失败，仍暂停"
 			return false
 		}

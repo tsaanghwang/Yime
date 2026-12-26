@@ -79,7 +79,7 @@ func TestProtectedReplyLostOrUntrustedNeverRetries(t *testing.T) {
 		}
 	}
 	c, tr := reserveTest(t)
-	if c.EditReserved(ticket32, "", "CtrlV", false, 0) == nil || tr.calls != 3 {
+	if c.EditReserved(ticket32, "", "CtrlX", false, 0) == nil || tr.calls != 3 {
 		t.Fatal("unverifiable host command dispatched")
 	}
 	c, tr = reserveTest(t)
@@ -90,5 +90,47 @@ func TestProtectedReplyLostOrUntrustedNeverRetries(t *testing.T) {
 	tr.mutate = func(r map[string]any) { r["outcome"] = "settled32-" + ticket32 }
 	if c.ReleaseTerminal(ticket32) != nil || tr.requests[4]["operation"] != "settle32" || tr.requests[4]["recoveryId"] != ticket32 {
 		t.Fatal("settlement")
+	}
+}
+
+func TestProtectedRangeCapabilities32(t *testing.T) {
+	for key, want := range map[string]string{
+		"CtrlA": "SelectAll", "CtrlC": "CopyText", "CtrlV": "PasteText", "Backspace": "Backspace", "Delete": "Delete",
+		"ArrowLeft": "ArrowLeft", "ArrowRight": "ArrowRight", "LineUp": "LineUp", "LineDown": "LineDown",
+		"LineStart": "LineStart", "LineEnd": "LineEnd", "PageUp": "PageUp", "PageDown": "PageDown",
+		"ShiftLeft": "ArrowLeft", "ShiftRight": "ArrowRight", "ShiftUp": "LineUp", "ShiftDown": "LineDown",
+		"CtrlX": "", "CtrlS": "", "CtrlZ": "", "CtrlY": "", "Unknown": ""} {
+		c, tr := reserveTest(t)
+		tr.mutate = func(r map[string]any) { r["outcome"] = "done32-" + ticket32 }
+		err := c.EditReserved(ticket32, "", key, false, 0)
+		if want == "" {
+			if err == nil || tr.calls != 3 {
+				t.Fatal("unexpected dispatch", key)
+			}
+			continue
+		}
+		if err != nil || tr.calls != 4 {
+			t.Fatal(key, err)
+		}
+		req := tr.requests[3]
+		if req["operation"] != "edit32" || req["key"] != want || req["text"] != "" || req["extend"] != (len(key) > 5 && key[:5] == "Shift") {
+			t.Fatal(key, req)
+		}
+	}
+}
+
+func TestProtectedReleaseAndHold32(t *testing.T) {
+	c, tr := reserveTest(t)
+	tr.mutate = func(r map[string]any) { r["outcome"] = "none32-" + ticket32 }
+	if c.HeldReserved(ticket32, "Backspace", false, 17, 18, 19, 0) != ErrNotExecuted || tr.calls != 4 {
+		t.Fatal("held dispatch")
+	}
+	req := tr.requests[3]
+	if req["operation"] != "edit32" || req["hold"] == nil || req["holdStart"] == nil || req["holdWindow"] == nil {
+		t.Fatal("hold downgraded")
+	}
+	tr.mutate = func(r map[string]any) { r["outcome"] = "settled32-11111111111111111111111111111111" }
+	if c.ReleaseTerminal(ticket32) == nil {
+		t.Fatal("unrelated ACK")
 	}
 }

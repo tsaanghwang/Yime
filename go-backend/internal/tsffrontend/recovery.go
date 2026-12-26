@@ -30,17 +30,65 @@ func (c *Client) Reserve() (string, error) {
 	return c.reservation, nil
 }
 
+// Range keys stay on the single edit32 route. Never emit a keyboard event,
+// including after a range failure. Clipboard contents stay inside the TIP.
+func ProtectedEdit(text, key string, extend bool) (string, bool, error) {
+	if text == "" && !extend {
+		switch key {
+		case "CtrlC":
+			return "CopyText", false, nil
+		case "CtrlV":
+			return "PasteText", false, nil
+		case "CtrlA":
+			key = "SelectAll"
+		case "ShiftLeft":
+			key, extend = "ArrowLeft", true
+		case "ShiftRight":
+			key, extend = "ArrowRight", true
+		case "ShiftUp":
+			return "LineUp", true, nil
+		case "ShiftDown":
+			return "LineDown", true, nil
+		}
+	}
+	if validateEdit(text, key, extend) != nil {
+		return "", false, ErrNoTerminalCapability
+	}
+	return key, extend, nil
+}
+
 func (c *Client) EditReserved(id, text, key string, extend bool, action uint64) error {
+	return c.editReserved(id, text, key, extend, action, nil)
+}
+
+func (c *Client) HeldReserved(id, key string, extend bool, window, token, started, action uint64) error {
+	if window == 0 || token == 0 || started == 0 {
+		return ErrHoldStopped
+	}
+	switch key {
+	case "Backspace", "Delete", "ArrowLeft", "ArrowRight", "LineUp", "LineDown", "ShiftLeft", "ShiftRight", "ShiftUp", "ShiftDown":
+	default:
+		return ErrHoldStopped
+	}
+	return c.editReserved(id, "", key, extend, action, map[string]any{"holdWindow": window, "hold": token, "holdStart": started})
+}
+
+func (c *Client) editReserved(id, text, key string, extend bool, action uint64, fields map[string]any) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !validRecoveryID(id) || c.reservation != id {
 		return ErrUnverified
 	}
 	c.reservation = ""
-	if HostKey(key) && !extend || validateEdit(text, key, extend) != nil {
+	key, extend, err := ProtectedEdit(text, key, extend)
+	if err != nil {
 		return &ActionSettledError{NotDispatched: true, Reason: "unsupported"}
 	}
-	return c.callLocked("edit32", map[string]any{"text": text, "key": key, "extend": extend, "recoveryId": id}, id, action)
+	if fields == nil {
+		fields = map[string]any{}
+	}
+	fields["text"], fields["key"], fields["extend"], fields["recoveryId"] = text, key, extend, id
+	return c.callLocked("edit32", fields, id, action)
 }
 
 // A query supplies no ID. The original endpoint must independently produce it.
