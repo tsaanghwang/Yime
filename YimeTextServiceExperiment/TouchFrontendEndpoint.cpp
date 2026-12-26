@@ -954,6 +954,7 @@ private:
                 ComPtr<ITfRange> edge; hr = clone(range.Get(), &edge); if (FAILED(hr)) return hr;
                 LONG moved = 0;
                 hr = step(edge.Get(), cookie, key_ == "Backspace" ? -1 : 1, diagnostic, &moved, guarded);
+                if (FAILED(hr)) return hr;
                 if (hr!=S_OK) return E_FAIL;
                 if (!moved) {
                     // A store may refuse movement even away from its boundary.
@@ -1009,6 +1010,7 @@ private:
         } else if (empty || extend_) {
             LONG moved=0;
             hr = step(caret.Get(), cookie, back ? -1 : 1, diagnostic, &moved, guarded);
+            if (FAILED(hr)) return hr;
             if (hr==S_OK && !moved) return stationary();
         }
         if (hr!=S_OK || !caret) return E_FAIL;
