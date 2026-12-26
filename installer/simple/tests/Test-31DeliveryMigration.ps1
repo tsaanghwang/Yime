@@ -67,6 +67,36 @@ try{
     [IO.File]::WriteAllBytes($rec,$pending)
     Assert-MigrationCase $false
     if([Convert]::ToBase64String([IO.File]::ReadAllBytes($rec)) -cne [Convert]::ToBase64String($pending)){throw 'Changed release obligation'}
+    foreach($case in @('YIME4-P','YIME4-R','YIME4-C','bad-checksum','no-endpoint')){
+        $bound=[byte[]]::new(111)
+        $label=if($case.StartsWith('YIME4-')){$case}else{'YIME4-P'}
+        [Text.Encoding]::ASCII.GetBytes($label).CopyTo($bound,0)
+        foreach($i in @(7,23,31,39,43,47)){$bound[$i]=1}
+        if($case -eq 'no-endpoint'){$bound[47]=0}
+        $sha=[Security.Cryptography.SHA256]::Create()
+        try{$sha.ComputeHash($bound,0,79).CopyTo($bound,79)}finally{$sha.Dispose()}
+        if($case -eq 'bad-checksum'){$bound[110]=$bound[110] -bxor 1}
+        [IO.File]::WriteAllBytes($rec,$bound)
+        $reason=switch($case){
+            'YIME4-P' {'R2 pending operation.*'}
+            'YIME4-R' {'R2 settled, release pending.*'}
+            default {'Invalid R2 delivery record.*'}
+        }
+        foreach($reserve in @($false,$true)){
+            $blocked=$false
+            $guard=$null
+            try{$guard=Open-DeliveryMigrationGuard $dir -ReserveOwner:$reserve}
+            catch{
+                if($_.Exception.Message -cnotlike $reason){throw}
+                $blocked=$true
+            }
+            finally{if($null -ne $guard){foreach($h in $guard.Handles){$h.Dispose()}}}
+            if(-not $blocked){throw "Unexpected R2 maintenance approval: $case"}
+            if([Convert]::ToBase64String([IO.File]::ReadAllBytes($rec)) -cne [Convert]::ToBase64String($bound)){
+                throw "R2 record changed: $case"
+            }
+        }
+    }
     $slot[78]=$slot[78] -bxor 1
     [IO.File]::WriteAllBytes($rec,$slot)
     Assert-MigrationCase $false

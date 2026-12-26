@@ -130,8 +130,11 @@ public:
 class Context final : public FakeCom<ITfContext>, public ITfInsertAtSelection {
 public:
     ITfContextView* testView=nullptr;
+    ITfDocumentMgr* owner=nullptr;
+    DWORD staticStatus=0;
     Memory m; ComPtr<ITfEditSession> pending;
     bool supportsInsert=true, omitRange=false;
+    bool normalizeActive=false, failReadback=false;
     unsigned inserts=0;
     DWORD expectedFlags=TF_ES_ASYNCDONTCARE|TF_ES_READWRITE;
     std::function<void()> afterInsertQuery;
@@ -174,6 +177,7 @@ public:
     HRESULT drain(){auto edit=pending;pending.Reset();return edit->DoEditSession(73);}
     STDMETHODIMP GetSelection(TfEditCookie,ULONG,ULONG,TF_SELECTION* out,ULONG* count) override {
         ++selectionCalls;*out={};*count=0;
+        if(failReadback && setSelectionCalls) return E_ACCESSDENIED;
         if(FAILED(selectionResult))return selectionResult;
         *count=selectionCount;
         if(selectionCount==1 && !nullSelection)out->range=new Range(m,m.first,m.last);
@@ -182,7 +186,7 @@ public:
     STDMETHODIMP SetSelection(TfEditCookie,ULONG,const TF_SELECTION* value) override {
         ++setSelectionCalls;if(FAILED(setSelectionResult))return setSelectionResult;
         if (m.discardSelection) return S_OK;
-        auto* r=static_cast<Range*>(value->range);m.first=r->first;m.last=r->last;m.active=value->style.ase;++m.selections;return S_OK;
+        auto* r=static_cast<Range*>(value->range);m.first=r->first;m.last=r->last;m.active=normalizeActive ? TF_AE_END : value->style.ase;++m.selections;return S_OK;
     }
     STDMETHODIMP GetStart(TfEditCookie,ITfRange** out) override {*out=new Range(m,0,0);return S_OK;}
     STDMETHODIMP GetEnd(TfEditCookie,ITfRange** out) override {LONG n=static_cast<LONG>(m.text.size());*out=new Range(m,n,n);return S_OK;}
@@ -192,17 +196,22 @@ public:
         *out=testView;testView->AddRef();return S_OK;
     }
     STDMETHODIMP EnumViews(IEnumTfContextViews**) override{return E_NOTIMPL;}
-    STDMETHODIMP GetStatus(TF_STATUS* out) override{++statusCalls;*out={};out->dwDynamicFlags=status;if(afterStatus)afterStatus();return statusResult;}
+    STDMETHODIMP GetStatus(TF_STATUS* out) override{++statusCalls;*out={};out->dwStaticFlags=staticStatus;out->dwDynamicFlags=status;if(afterStatus)afterStatus();return statusResult;}
     STDMETHODIMP GetProperty(REFGUID,ITfProperty**) override{return E_NOTIMPL;}
     STDMETHODIMP GetAppProperty(REFGUID,ITfReadOnlyProperty**) override{return E_NOTIMPL;}
     STDMETHODIMP TrackProperties(const GUID**,ULONG,const GUID**,ULONG,ITfReadOnlyProperty**) override{return E_NOTIMPL;}
     STDMETHODIMP EnumProperties(IEnumTfProperties**) override{return E_NOTIMPL;}
-    STDMETHODIMP GetDocumentMgr(ITfDocumentMgr**) override{return E_NOTIMPL;}
+    STDMETHODIMP GetDocumentMgr(ITfDocumentMgr** out) override{
+        *out=owner; if(!owner)return E_FAIL;owner->AddRef();return S_OK;
+    }
     STDMETHODIMP CreateRangeBackup(TfEditCookie,ITfRange*,ITfRangeBackup**) override{return E_NOTIMPL;}
 };
 class Document final : public FakeCom<ITfDocumentMgr> {
 public:
-    Context context; bool replaced=false;unsigned topQueries=0;
+    Context context;
+    WrappedView view{context.m};
+    Document(){context.owner=this;}
+    bool replaced=false;unsigned topQueries=0;
     HRESULT topResult=S_OK;std::function<void()> beforeTopReturn;
     STDMETHODIMP GetTop(ITfContext** out) override {
         ++topQueries;if(beforeTopReturn)beforeTopReturn();
@@ -211,7 +220,7 @@ public:
     STDMETHODIMP CreateContext(TfClientId,DWORD,IUnknown*,ITfContext**,TfEditCookie*) override{return E_NOTIMPL;}
     STDMETHODIMP Push(ITfContext*) override{return E_NOTIMPL;}
     STDMETHODIMP Pop(DWORD) override{return E_NOTIMPL;}
-    STDMETHODIMP GetBase(ITfContext**) override{return E_NOTIMPL;}
+    STDMETHODIMP GetBase(ITfContext** out) override{*out=&context;context.AddRef();return S_OK;}
     STDMETHODIMP EnumContexts(IEnumTfContexts**) override{return E_NOTIMPL;}
 };
 class Manager final : public FakeCom<ITfThreadMgr> {
@@ -619,13 +628,13 @@ struct DispatcherFixture {
     }
     void send(const char* operation,json fields=json::object()) {
         json request{{"version",2},{"sequence",++sequence},{"operation",operation}};
-        if(std::string(operation)!="bind"){request["activationId"]=activation;request["generation"]=boundGeneration;}
+        if(std::string(operation)!="bind32r2"){request["activationId"]=activation;request["generation"]=boundGeneration;}
         for(auto it=fields.begin();it!=fields.end();++it)request[it.key()]=it.value();
         endpoint->memoryResponse=nullptr;endpoint->input=request.dump()+"\n";endpoint->dispatch();
     }
     void bind() {
-        send("bind",{{"window",uint64_t(1)},{"focus",uint64_t(2)}});
-        expect("bound",true,1);activation=endpoint->memoryResponse.at("activationId").get<std::string>();
+        send("bind32r2",{{"window",uint64_t(1)},{"focus",uint64_t(2)}});
+        expect("bound32r2",true,1);activation=endpoint->memoryResponse.at("activationId").get<std::string>();
         boundGeneration=endpoint->memoryResponse.at("generation").get<uint64_t>();
     }
     void expect(const char* outcome,bool ok,uint64_t expectedSequence,const char* reason=nullptr) {
@@ -865,7 +874,7 @@ void statusQueryReentrancyKeepsOriginalObservation() {
         };
         if(sample.operation==Operation::Edit)f.backspace();
         else if(sample.operation==Operation::Status)f.send("status");
-        else if(sample.operation==Operation::Bind)f.send("bind",{{"window",uint64_t(1)},{"focus",uint64_t(2)}});
+        else if(sample.operation==Operation::Bind)f.send("bind32r2",{{"window",uint64_t(1)},{"focus",uint64_t(2)}});
         else f.endpoint->tick();
         f.context.afterStatus={};f.context.statusResult=S_OK;
         const unsigned priorWrites=sample.operation==Operation::Poll?1U:0U;
@@ -913,7 +922,7 @@ void bindingQueryOutputsCannotTargetReentrantBinding() {
             if(focusQuery)f.manager.focusResult=E_ACCESSDENIED;else f.manager.document.topResult=E_ACCESSDENIED;
         };
         if(focusQuery)f.manager.beforeFocusReturn=rebind;else f.manager.document.beforeTopReturn=rebind;
-        f.send("bind",{{"window",uint64_t(1)},{"focus",uint64_t(2)}});
+        f.send("bind32r2",{{"window",uint64_t(1)},{"focus",uint64_t(2)}});
         f.manager.beforeFocusReturn={};f.manager.document.beforeTopReturn={};
         f.manager.focusResult=f.manager.document.topResult=S_OK;
         check(reentered && retained && original.expired() && f.endpoint->lease && f.endpoint->lease->active &&
@@ -1252,12 +1261,12 @@ void dispatcherUnknownAndEligibility() {
     check(f.m.writes==1 && f.endpoint->memoryResponse.at("generation").get<uint64_t>()>f.boundGeneration &&
         f.endpoint->closeAfterWrite,"partial edit outcome stays unknown and stops session");
     DispatcherFixture disabled;disabled.eligibility->query=inactiveProfile;
-    disabled.send("bind",{{"window",uint64_t(1)},{"focus",uint64_t(2)}});
+    disabled.send("bind32r2",{{"window",uint64_t(1)},{"focus",uint64_t(2)}});
     disabled.expect("bind-rejected",false,1,"profile-inactive");
     check(!disabled.context.pending && disabled.m.writes==0 && !disabled.endpoint->lease->active,
         "inactive dedicated profile cannot bind");
     DispatcherFixture statusUnknown;statusUnknown.context.statusResult=S_FALSE;
-    statusUnknown.send("bind",{{"window",uint64_t(1)},{"focus",uint64_t(2)}});
+    statusUnknown.send("bind32r2",{{"window",uint64_t(1)},{"focus",uint64_t(2)}});
     statusUnknown.expect("bind-rejected",false,1,"context-status-unavailable");
     check(!statusUnknown.context.pending && statusUnknown.m.writes==0,"unknown writable status fails closed");
 }
@@ -1344,17 +1353,17 @@ void delayedApplicationCommandIsNotTerminal() {
     }
 }
 struct ProtectedFixture : DispatcherFixture {
-    ProtectedFixture() {endpoint->legacyFixture=false; bind();}
+    ProtectedFixture() {endpoint->legacyFixture=false; context.testView=&manager.document.view; bind();}
     void reconnect() {endpoint->closePipe(); sequence=0; bind();}
     std::string reserve() {
-        send("reserve32");
+        send("reserve32r2");
         auto outcome=endpoint->memoryResponse.at("outcome").get<std::string>();
-        check(outcome.size()==43 && outcome.substr(0,11)=="reserved32-","one native ticket");
-        return outcome.substr(11);
+        check(outcome.size()==45 && outcome.substr(0,13)=="reserved32r2-","one native ticket");
+        return outcome.substr(13);
     }
-    void rangeEdit(const char* key,bool extend=false,const char* result="done32-") {
+    void rangeEdit(const char* key,bool extend=false,const char* result="done32r2-") {
         const auto id=reserve();
-        send("edit32",{{"text",""},{"key",key},{"extend",extend},{"recoveryId",id}});
+        send("edit32r2",{{"text",""},{"key",key},{"extend",extend},{"recoveryId",id}});
         endpoint->tick();
         if (!result) {
             expect("unknown",false,sequence);
@@ -1364,14 +1373,14 @@ struct ProtectedFixture : DispatcherFixture {
         settle(id);
     }
     void submit(const std::string& id) {
-        send("edit32",{{"text","new"},{"key",""},{"extend",false},{"recoveryId",id}});
+        send("edit32r2",{{"text","new"},{"key",""},{"extend",false},{"recoveryId",id}});
     }
     void proof(const std::string& result,bool ok=true){
-        send("proof32"); expect(result.c_str(),ok,sequence);
+        send("proof32r2"); expect(result.c_str(),ok,sequence);
     }
     void settle(const std::string& id,bool ok=true) {
-        send("settle32",{{"recoveryId",id}});
-        expect(ok?("settled32-"+id).c_str():"unverified",ok,sequence);
+        send("settle32r2",{{"recoveryId",id}});
+        expect(ok?("settled32r2-"+id).c_str():"unverified",ok,sequence);
     }
 };
 void protectedDelivery32() {
@@ -1380,14 +1389,14 @@ void protectedDelivery32() {
     f.context.synchronousEdit=true;
     const auto id=f.reserve();
     f.submit(id); f.endpoint->tick();
-    f.expect(("done32-"+id).c_str(),true,3);
+    f.expect(("done32r2-"+id).c_str(),true,3);
     // Simulate lost immediate reply and a new pipe. HWND is unchanged.
     f.endpoint->closePipe(); f.sequence=0; f.manager.alternate=&other; f.bind();
     f.proof("unverified",false); f.settle(id,false);
-    f.manager.alternate=nullptr; f.reconnect(); f.proof("done32-"+id);
+    f.manager.alternate=nullptr; f.reconnect(); f.proof("done32r2-"+id);
     f.submit(id); f.expect("unverified",false,f.sequence);
-    f.send("reserve32"); f.expect("occupied",false,f.sequence);
-    f.settle(std::string(32,'0'),false); f.proof("done32-"+id);
+    f.send("reserve32r2"); f.expect("occupied",false,f.sequence);
+    f.settle(std::string(32,'0'),false); f.proof("done32r2-"+id);
     f.settle(id); f.proof("unverified",false);
     f.reconnect(); f.settle(id); // successful write, release ACK lost
     f.manager.alternate=&other; f.reconnect(); f.settle(id,false);
@@ -1399,7 +1408,7 @@ void protectedDelivery32() {
     check(!restarted.m.writeCalls,"no adoption by another endpoint");
     ProtectedFixture unused;
     const auto abandoned=unused.reserve();
-    unused.reconnect(); unused.proof("none32-"+abandoned);
+    unused.reconnect(); unused.proof("none32r2-"+abandoned);
     unused.submit(abandoned); unused.expect("unverified",false,unused.sequence);
     check(unused.m.writeCalls==0,"crash before transmission");
     unused.settle(abandoned); unused.reconnect(); unused.settle(abandoned);
@@ -1410,29 +1419,168 @@ void protectedDelivery32() {
     ProtectedFixture rejected;
     rejected.context.requestResult=E_ACCESSDENIED; rejected.context.retainUnexpectedCallback=true;
     const auto no=rejected.reserve(); rejected.submit(no); rejected.endpoint->tick();
-    rejected.expect(("none32-"+no).c_str(),true,rejected.sequence);
-    rejected.reconnect(); rejected.proof("none32-"+no); rejected.settle(no);
+    rejected.expect(("none32r2-"+no).c_str(),true,rejected.sequence);
+    rejected.reconnect(); rejected.proof("none32r2-"+no); rejected.settle(no);
     check(rejected.context.drain()==E_ABORT && !rejected.m.writeCalls,"late write after refusal");
     ProtectedFixture async;
     const auto pending=async.reserve(); async.submit(pending);
-    check(async.endpoint->receipt->result()=="busy32-"+pending && !async.m.writes,"async in transit");
-    async.reconnect(); async.proof("none32-"+pending);
+    check(async.endpoint->receipt->result()=="busy32r2-"+pending && !async.m.writes,"async in transit");
+    async.reconnect(); async.proof("none32r2-"+pending);
     check(async.context.drain()==E_ABORT && async.m.writeCalls==0,"revoked before pickup");
     ProtectedFixture partial;
     partial.context.synchronousEdit=true; partial.context.setSelectionResult=E_FAIL;
     const auto uncertain=partial.reserve(); partial.submit(uncertain); partial.endpoint->tick();
-    partial.expect("unknown",false,partial.sequence);
-    partial.reconnect(); partial.proof("unknown",false); partial.settle(uncertain,false);
-    partial.submit(uncertain);
+    partial.expect(("closed32r2-"+uncertain).c_str(),true,partial.sequence);
+    check(partial.endpoint->receipt->callbackResult==E_FAIL && partial.context.setSelectionCalls==1 &&
+          !partial.m.selections,"post-insert failure retained");
+    partial.reconnect(); partial.proof("closed32r2-"+uncertain);
+    partial.settle(id,false);
+    partial.submit(uncertain); partial.expect("unverified",false,partial.sequence);
+    partial.proof("closed32r2-"+uncertain); partial.settle(uncertain);
     check(partial.m.writeCalls==1 && partial.m.text==L"new","partial write not repeated");
-    KeyFixture keys; keys.endpoint->legacyFixture=false;
-    keys.send("reserve32");
-    const auto keyID=keys.endpoint->memoryResponse.at("outcome").get<std::string>().substr(11);
-    keys.send("key32",{{"key","CtrlV"},{"recoveryId",keyID}});
-    keys.expect(("none32-"+keyID).c_str(),true,3);
-    keys.send("proof32"); keys.expect(("none32-"+keyID).c_str(),true,4);
+    KeyFixture keys; keys.endpoint->legacyFixture=false; keys.context.testView=&keys.manager.document.view;
+    keys.send("reserve32r2");
+    const auto keyID=keys.endpoint->memoryResponse.at("outcome").get<std::string>().substr(13);
+    keys.send("key32r2",{{"key","CtrlV"},{"recoveryId",keyID}});
+    keys.expect(("none32r2-"+keyID).c_str(),true,3);
+    keys.send("proof32r2"); keys.expect(("none32r2-"+keyID).c_str(),true,4);
     keys.key(); keys.expect("unsupported",false,5);
     check(keys.untouched() && keyWorld.sends.empty() && keyWorld.chord.empty(),"no app handoff");
+}
+
+void reviewIdentity32r2() {
+    DispatcherFixture legacy;
+    legacy.endpoint->legacyFixture=false;
+    legacy.send("bind",{{"window",uint64_t(1)},{"focus",uint64_t(2)}});
+    legacy.expect("unsupported",false,1);
+    check(!legacy.endpoint->lease && !legacy.context.requestCalls,"old bind refused before reservation");
+    check(editCapability("","future",false)==EditCapability::Unsupported &&
+          editCapability("","CopyText",false)==EditCapability::ClipboardWrite &&
+          editCapability("","PasteText",false)==EditCapability::DirectRange &&
+          editCapability("","CtrlV",false)==EditCapability::Unsupported &&
+          editCapability("abc","",false)==EditCapability::DirectRange,"positive capability list");
+    for (int mode=0; mode<6; ++mode) {
+        Document other;
+        ProtectedFixture f;
+        f.context.synchronousEdit=true;
+        f.context.normalizeActive=true;
+        f.m.text=L"ab"; f.m.first=f.m.last=2;
+        if (mode==0) f.context.testView=nullptr;
+        const auto id=f.reserve();
+        f.send("edit32r2",{{"text",""},{"key","ArrowLeft"},{"extend",true},{"recoveryId",id}});
+        f.endpoint->tick();
+        f.expect(("closed32r2-"+id).c_str(),true,f.sequence);
+        f.reconnect();
+        if (mode!=0) f.proof("closed32r2-"+id);
+        if (mode==1) f.context.testView=&other.view;
+        if (mode==2) f.context.owner=&other;
+        if (mode==3) f.context.staticStatus=TS_SS_TRANSITORY;
+        if (mode==4) f.endpoint->retireDocument(nullptr,&f.context);
+        if (mode==5) f.endpoint->retireDocument(&f.manager.document,nullptr);
+        f.reconnect(); f.proof("unverified",false);
+        if (mode==1) {
+            f.context.testView=&f.manager.document.view;
+            f.reconnect(); f.proof("unverified",false);
+        }
+        check(f.m.text==L"ab" && f.m.first==1 && f.m.last==2 && !f.m.writeCalls &&
+              f.m.selections==1 && f.context.requestCalls==1 && f.endpoint->receipt &&
+              f.endpoint->receipt->id==id,"ambiguous review never adopts, releases or edits");
+    }
+    ProtectedFixture stale;
+    const auto id=stale.reserve();
+    stale.context.testView=nullptr;
+    stale.submit(id); stale.expect(("none32r2-"+id).c_str(),true,stale.sequence);
+    check(!stale.context.requestCalls && !stale.m.writeCalls && !stale.m.selections,"lost view before edit");
+}
+
+void queuedViewChange32r2() {
+    enum class Change { Queued, BeforeInsert, BeforeSelection, AfterInsert, NoView };
+    for (auto when : {Change::Queued, Change::BeforeInsert, Change::BeforeSelection,
+                      Change::AfterInsert, Change::NoView}) {
+        ProtectedFixture f;
+        WrappedView other(f.m);
+        f.m.text=L"ab"; f.m.first=f.m.last=2;
+        if (when==Change::NoView) f.context.testView=nullptr;
+        const auto id=f.reserve();
+        if (when==Change::BeforeSelection)
+            f.send("edit32r2",{{"text",""},{"key","ArrowLeft"},{"extend",true},{"recoveryId",id}});
+        else f.submit(id);
+        auto callback=f.context.pending;
+        check(callback && f.endpoint->receipt->result()=="busy32r2-"+id &&
+              !f.m.writeCalls && !f.context.setSelectionCalls,"view change starts with one queued claim");
+        // Change only the view. Do not revoke the lease, change focus or reconnect.
+        auto replaceView=[&] { f.context.testView=&other; };
+        if (when==Change::BeforeInsert) f.context.afterInsertQuery=replaceView;
+        else if (when==Change::BeforeSelection) f.context.afterSelection=replaceView;
+        else if (when==Change::AfterInsert) f.m.afterWrite=replaceView;
+        else replaceView();
+        check(f.context.drain()==E_ABORT && f.context.testView==&other,"stale view must stop the callback");
+        f.endpoint->tick();
+        const bool partial=when==Change::AfterInsert;
+        const auto result=(partial ? "closed32r2-" : "none32r2-")+id;
+        f.expect(result.c_str(),true,f.sequence);
+        f.context.testView=&f.manager.document.view;
+        check(callback->DoEditSession(73)==E_ABORT && f.endpoint->receipt->result()==result &&
+              f.endpoint->receipt->possibleEffect==partial && f.context.requestCalls==1 &&
+              f.context.inserts==(partial ? 1u : 0u) && f.m.writeCalls==(partial ? 1u : 0u) &&
+              f.m.writes==(partial ? 1u : 0u) && f.m.text==(partial ? L"abnew" : L"ab") &&
+              f.m.first==2 && f.m.last==2 && !f.context.setSelectionCalls && !f.m.selections,
+              "returning to the original view cannot replay or erase a partial write");
+        if (partial) { f.reconnect(); f.proof("unverified",false); }
+    }
+}
+
+void closedEvidence32r2() {
+    ProtectedFixture mixed;
+    mixed.send("reserve32"); mixed.expect("unsupported",false,mixed.sequence);
+    check(!mixed.endpoint->unused && !mixed.context.requestCalls,"reject old protocol before reservation");
+    for (bool failRead : {false,true}) {
+        Document b;
+        ProtectedFixture f;
+        f.context.synchronousEdit=true;
+        f.m.text=L"a7b"; f.m.first=f.m.last=3;
+        f.context.normalizeActive=!failRead;
+        f.context.failReadback=failRead;
+        bool nested=false;
+        f.context.beforeRequestReturn=[&] {
+            auto proof=f.endpoint->receipt;
+            proof->publish();
+            nested=!proof->finished() && proof->running;
+        };
+        auto id=f.reserve();
+        f.send("edit32r2",{{"text",""},{"key","ArrowLeft"},{"extend",true},{"recoveryId",id}});
+        f.endpoint->tick();
+        f.expect(("closed32r2-"+id).c_str(),true,f.sequence);
+        check(nested && f.endpoint->receipt->callbackResult==(failRead ? E_ACCESSDENIED : E_UNEXPECTED),
+              "no early seal, preserve readback error");
+        f.manager.alternate=&b; f.reconnect(); f.proof("unverified",false); f.settle(id,false);
+        f.manager.alternate=nullptr; f.reconnect(); f.proof("closed32r2-"+id);
+        f.submit(id); f.expect("unverified",false,f.sequence);
+        f.proof("closed32r2-"+id); f.settle(id); f.reconnect(); f.settle(id);
+        check(f.m.text==L"a7b" && !f.m.writeCalls && f.m.first==2 && f.m.last==3 &&
+              f.m.active==(failRead ? TF_AE_START : TF_AE_END) && f.context.setSelectionCalls==1 &&
+              f.m.selections==1 && !b.context.m.writeCalls && !b.context.setSelectionCalls,
+              "lost reply, A-B-A and repeated ACK never repeat selection");
+    }
+    ProtectedFixture f;
+    f.m.text=L"ab"; f.m.first=f.m.last=2;
+    const auto id=f.reserve();
+    f.send("edit32r2",{{"text",""},{"key","ArrowLeft"},{"extend",true},{"recoveryId",id}});
+    auto old=f.context.pending;
+    bool held=false;
+    f.context.afterSelection=[&] {
+        if (!f.context.setSelectionCalls) return;
+        auto proof=f.endpoint->receipt;
+        f.endpoint->invalidate();
+        proof->publish();
+        held=proof->result()=="busy32r2-"+id && old->DoEditSession(73)==E_ABORT;
+    };
+    f.context.normalizeActive=true;
+    check(f.context.drain()==E_UNEXPECTED && held,"reentrant revoke cannot seal an active write");
+    f.reconnect(); f.proof("closed32r2-"+id);
+    f.settle(id);
+    check(old->DoEditSession(73)==E_ABORT && f.m.text==L"ab" && f.m.first==1 && f.m.last==2 &&
+          f.m.selections==1 && !f.m.writeCalls,"asynchronous claim cannot be reused");
 }
 
 void protectedRanges32() {
@@ -1452,19 +1600,20 @@ void protectedRanges32() {
     check(f.m.text==L"A中B" && f.m.first==2 && f.m.last==2 && f.m.writeCalls==3 && f.context.inserts==1,"plain paste once");
     f.rangeEdit("Delete");
     check(f.m.text==L"A中" && f.m.first==2 && f.m.last==2 && f.m.writeCalls==4,"forward delete");
-    f.rangeEdit("Delete",false,"none32-");
-    f.rangeEdit("CopyText",false,"none32-");
+    f.rangeEdit("Delete",false,"none32r2-");
+    f.rangeEdit("CopyText",false,"none32r2-");
     memoryClipboard32.busy=true;
-    f.rangeEdit("PasteText",false,"none32-");
+    f.rangeEdit("PasteText",false,"none32r2-");
     memoryClipboard32.busy=false;
     memoryClipboard32.value.assign(plainLimit+1,L'x');
-    f.rangeEdit("PasteText",false,"none32-");
+    f.rangeEdit("PasteText",false,"none32r2-");
     check(f.m.writeCalls==4 && memoryClipboard32.writes==1,"refusal made no edits");
     f.rangeEdit("SelectAll");
     memoryClipboard32.value=L"甲乙";
     f.rangeEdit("PasteText");
     check(f.m.text==L"甲乙" && f.m.first==2 && f.m.last==2 && f.m.writeCalls==5,"replacement after refusal");
     f.m.text=L"ab\rcd"; f.m.first=f.m.last=1;
+    f.context.testView=nullptr; // retain the original no-geometry navigation fixture
     f.rangeEdit("LineDown",true);
     check(f.m.first==1 && f.m.last==4 && f.m.active==TF_AE_END,"extend to next line");
     f.rangeEdit("LineStart");
@@ -1480,17 +1629,17 @@ void protectedRanges32() {
     ProtectedFixture stopped;
     stopped.m.text=L"ab"; stopped.context.synchronousEdit=true;
     const auto token=stopped.reserve();
-    stopped.send("edit32",{{"text",""},{"key","Delete"},{"extend",false},{"recoveryId",token},
+    stopped.send("edit32r2",{{"text",""},{"key","Delete"},{"extend",false},{"recoveryId",token},
         {"holdWindow",uint64_t(1)},{"hold",uint64_t(7)},{"holdStart",uint64_t(1)}});
-    stopped.expect(("none32-"+token).c_str(),true,stopped.sequence);
+    stopped.expect(("none32r2-"+token).c_str(),true,stopped.sequence);
     check(!stopped.context.requestCalls && !stopped.m.writeCalls,"stale hold cannot fall back");
     ProtectedFixture swallowed;
     swallowed.context.synchronousEdit=true; swallowed.m.text=L"ab"; swallowed.m.discardDeletion=true;
-    swallowed.rangeEdit("Delete",false,nullptr);
+    swallowed.rangeEdit("Delete",false,"closed32r2-");
     check(swallowed.m.text==L"ab" && swallowed.m.writeCalls==1,"discarded deletion has no success proof");
     ProtectedFixture stationary;
     stationary.context.synchronousEdit=true; stationary.m.text=L"ab"; stationary.m.discardSelection=true;
-    stationary.rangeEdit("ArrowRight",false,nullptr);
+    stationary.rangeEdit("ArrowRight",false,"closed32r2-");
     check(!stationary.m.first && stationary.context.setSelectionCalls==1,"discarded caret has no success proof");
 }
 
@@ -1867,7 +2016,7 @@ int main() {
         diagnosticsAreOptionalAndContentFree();diagnosticsDescribeLimitedRanges();
         focusedChildLease();failures();reentrantRevocation();readonlyStatusAndEpochs();
         eligibilityRevokesDelayedEdits();newBindingDoesNotReviveOldCallback();selectionReadReentrancy();continuousConfirmedText();
-        protectedDelivery32();physicalCommit32();protectedRanges32();
+        protectedDelivery32();reviewIdentity32r2();queuedViewChange32r2();closedEvidence32r2();physicalCommit32();protectedRanges32();
         terminalChecks();delayedApplicationCommandIsNotTerminal();singleParagraphEnter();dispatcherRequestCompletionPaths();requestReturnReentrancyKeepsOriginalLease();
         statusQueryReentrancyKeepsOriginalObservation();bindingQueryOutputsCannotTargetReentrantBinding();
         dispatcherDeleteFailuresStayUnknown();dispatcherDeleteReadbackAndRecovery();

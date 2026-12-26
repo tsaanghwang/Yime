@@ -152,3 +152,62 @@ func (p *pipeTransport) Close() error {
 	p.closed = true
 	return syscall.CloseHandle(p.handle)
 }
+
+// ServerExit is a wait-only reference to the original pipe server. It never
+// crosses a restart and is never reconstructed from an on-disk PID.
+type ServerExit struct{ handle syscall.Handle }
+
+func (s *ServerExit) Exited() bool {
+	if s == nil || s.handle == 0 {
+		return false
+	}
+	state, err := syscall.WaitForSingleObject(s.handle, 0)
+	return err == nil && state == syscall.WAIT_OBJECT_0
+}
+
+func (s *ServerExit) Close() {
+	if s != nil && s.handle != 0 {
+		syscall.CloseHandle(s.handle)
+		s.handle = 0
+	}
+}
+
+func (p *pipeTransport) pinServer(pid uint32) *ServerExit {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || pid == 0 {
+		return nil
+	}
+	h, err := syscall.OpenProcess(syscall.SYNCHRONIZE, false, pid)
+	if err != nil {
+		return nil
+	}
+	var actual uint32
+	ok, _, _ := serverPID.Call(uintptr(p.handle), uintptr(unsafe.Pointer(&actual)))
+	state, waitErr := syscall.WaitForSingleObject(h, 0)
+	if ok == 0 || actual != pid || waitErr != nil || state != syscall.WAIT_TIMEOUT {
+		syscall.CloseHandle(h)
+		return nil
+	}
+	return &ServerExit{handle: h}
+}
+
+// Pin before the authenticated round trip. Only a live server on this
+// same pipe can issue the fresh reservation. Missing rights mean ACK only.
+func (c *Client) ReserveWithExitWatch(pid uint32) (string, *ServerExit, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var watch *ServerExit
+	if p, ok := c.transport.(*pipeTransport); ok && !c.closed {
+		watch = p.pinServer(pid)
+	}
+	id, err := c.reserveLocked()
+	if watch != nil {
+		state, waitErr := syscall.WaitForSingleObject(watch.handle, 0)
+		if err != nil || waitErr != nil || state != syscall.WAIT_TIMEOUT {
+			watch.Close()
+			watch = nil
+		}
+	}
+	return id, watch, err
+}

@@ -554,7 +554,7 @@ STDMETHODIMP YimeTextService::OnKeyTraceUp(WPARAM wParam, LPARAM) {
 STDMETHODIMP YimeTextService::OnUninitDocumentMgr(ITfDocumentMgr* document) {
     ++physicalEpoch_;
 #ifdef YIME_TOUCH_FRONTEND
-    if (touchFrontend_) touchFrontend_->Invalidate();
+    if (touchFrontend_) touchFrontend_->RetireDocument(document,nullptr);
 #endif
 #ifdef YIME_TOUCH_PRODUCT
     if(dedicated_)dedicated_->Disconnect();
@@ -612,7 +612,7 @@ STDMETHODIMP YimeTextService::OnPushContext([[maybe_unused]] ITfContext* context
 STDMETHODIMP YimeTextService::OnPopContext(ITfContext* context) {
     ++physicalEpoch_;
 #ifdef YIME_TOUCH_FRONTEND
-    if (touchFrontend_) touchFrontend_->Invalidate();
+    if (touchFrontend_) touchFrontend_->RetireDocument(nullptr,context);
 #endif
 #ifdef YIME_TOUCH_PRODUCT
     if(dedicated_)dedicated_->Disconnect();

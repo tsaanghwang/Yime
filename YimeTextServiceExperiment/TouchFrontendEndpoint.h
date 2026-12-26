@@ -10,6 +10,7 @@ public:
         REFCLSID clsid, REFGUID profile, bool keyFocused);
     ~TouchFrontendEndpoint();
     void Invalidate() noexcept;
+    void RetireDocument(ITfDocumentMgr* document,ITfContext* context) noexcept;
     void SetKeyFocus(bool focused) noexcept;
     void SetThreadFocus(bool focused) noexcept;
     // Called while the host thread takes a key. True means this is one of our

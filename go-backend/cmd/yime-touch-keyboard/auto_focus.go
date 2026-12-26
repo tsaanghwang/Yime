@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"github.com/tsaanghwang/Yime/go-backend/internal/tsffrontend"
 	"time"
 )
 
@@ -14,6 +15,7 @@ type frontendSession interface {
 
 type focusProbe struct {
 	reviewID   string
+	proof      tsffrontend.TerminalProof
 	confirm    *reviewEvent
 	generation uint64
 	target     hostTarget
@@ -60,7 +62,11 @@ func (f *focusFollower) startCheck(now time.Time, target hostTarget, existing fr
 			} else {
 				probe.client, probe.err = dial(probe.target)
 				if probe.err == nil && id != "" {
-					if c, ok := probe.client.(interface{ VerifyTerminal(string) error }); ok {
+					if c, ok := probe.client.(interface {
+						QueryTerminal(string) (tsffrontend.TerminalProof, error)
+					}); ok {
+						probe.proof, probe.err = c.QueryTerminal(id)
+					} else if c, ok := probe.client.(interface{ VerifyTerminal(string) error }); ok {
 						probe.err = c.VerifyTerminal(id)
 					} else {
 						probe.err = errors.New("no authenticated completion query")

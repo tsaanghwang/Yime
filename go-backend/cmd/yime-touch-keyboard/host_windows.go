@@ -29,16 +29,31 @@ func currentHostTarget(own uintptr) hostTarget {
 }
 
 func (a *ui) enableGuardedDelivery() {
+	if (a.host.recoveryID != "" || a.host.unreleasedID != "") && a.host.origin == ([32]byte{}) {
+		a.host.legacyPending = true
+		a.host.pause(false)
+	}
 	a.host.reserve = func() (string, error) {
 		c, ok := a.tsf.(*tsffrontend.Client)
 		if !ok {
 			return "", tsffrontend.ErrUnverified
 		}
-		return c.Reserve()
+		target := a.host.target
+		id, watch, err := c.ReserveWithExitWatch(target.Process)
+		if err == nil {
+			a.host.origin = c.Endpoint()
+			if watch != nil {
+				a.host.witness = &releaseWitness{id, target, a.host.origin, watch}
+			}
+		}
+		return id, err
 	}
 	a.host.release = func(id string) error {
 		c, ok := a.tsf.(*tsffrontend.Client)
 		if !ok {
+			return tsffrontend.ErrUnverified
+		}
+		if c.Endpoint() != a.host.origin {
 			return tsffrontend.ErrUnverified
 		}
 		return c.ReleaseTerminal(id)
@@ -61,6 +76,9 @@ func (a *ui) sendInstalledEdit(t hostTarget, o tk.Output) error {
 		c, ok := a.tsf.(*tsffrontend.Client)
 		if !ok || a.host.store == nil || a.host.recoveryID == "" {
 			return hostEditNotSent{fmt.Errorf("交付编号未就绪")}
+		}
+		if c.Endpoint() != a.host.origin {
+			return tsffrontend.ErrUnverified
 		}
 		if a.sendingHold != nil {
 			err = a.sendHeldKey(a.sendingHold, key, extend)

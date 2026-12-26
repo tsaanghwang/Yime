@@ -49,13 +49,29 @@ function Open-DeliveryMigrationGuard([string]$Directory,[switch]$ReserveOwner){
             catch {throw 'Delivery state is busy or unreadable. Keep the original installation and records.'}
             $held.Add($stream)
             if($name -eq 'touch-running.v2'){continue}
-            if($stream.Length -ne 7 -and $stream.Length -ne 79){throw 'Invalid delivery record. Migration blocked.'}
+            if($stream.Length -ne 7 -and $stream.Length -ne 79 -and $stream.Length -ne 111){throw 'Invalid delivery record. Migration blocked.'}
             $bytes=[byte[]]::new([int]$stream.Length)
             if($stream.Read($bytes,0,$bytes.Length) -ne $bytes.Length){throw 'Incomplete delivery record.'}
             $header=[Text.Encoding]::ASCII.GetString($bytes,0,7)
             if($bytes.Length -eq 7 -and $header -ceq 'YIME1-C'){continue}
             if($bytes.Length -eq 7 -and $header -ceq 'YIME2-P'){
                 throw 'test.30: pending operation without verifiable identity. Migration blocked. Preserve the original state.'
+            }
+            # R2 extended records are never clean. Validate only to distinguish
+            # the reason for refusal; no migration, release or write here.
+            if($bytes.Length -eq 111){
+                $sha=[Security.Cryptography.SHA256]::Create()
+                try{$digest=$sha.ComputeHash($bytes,0,79)}finally{$sha.Dispose()}
+                $invalid='Invalid R2 delivery record. Migration blocked.'
+                if([Convert]::ToBase64String($bytes,79,32) -cne [Convert]::ToBase64String($digest)){throw $invalid}
+                foreach($field in @('7,16','23,8','31,8','39,4','43,4','47,32')){
+                    $offset,$width=$field.Split(',')
+                    if([Convert]::ToBase64String($bytes,[int]$offset,[int]$width) -ceq
+                       [Convert]::ToBase64String([byte[]]::new([int]$width))){throw $invalid}
+                }
+                if($header -ceq 'YIME4-P'){throw 'R2 pending operation. Preserve the original document and record.'}
+                if($header -ceq 'YIME4-R'){throw 'R2 settled, release pending. Preserve the release obligation.'}
+                throw $invalid
             }
             if($header -ceq 'YIME3-R'){throw 'Delivery settled but host release pending. Preserve the record and return to the original document.'}
             # Compare the complete canonical settled slot, including checksum.

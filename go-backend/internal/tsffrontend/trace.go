@@ -104,5 +104,5 @@ func (c *Client) record(e TraceEvent, stage string) {
 	}
 	e.Stage = stage
 	t := c.trace
-	t.add(e, e.Operation != "bind" && e.Operation != "status" && stage != "exchange" && stage != "applied" && stage != "delivered")
+	t.add(e, e.Operation != "bind32r2" && e.Operation != "status" && stage != "exchange" && stage != "applied" && stage != "delivered")
 }

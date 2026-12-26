@@ -473,3 +473,236 @@ func TestGuardReviewRelease32(t *testing.T) {
 		t.Fatal("release-only restart")
 	}
 }
+
+func TestR2ClosedProofAfterCrash(t *testing.T) {
+	const key = "YIME_TEST_R2_EXIT_DIR"
+	const id = "0123456789abcdef0123456789abcdef"
+	endpoint := [32]byte{91, 31}
+	if dir := os.Getenv(key); dir != "" {
+		g, finish := guardedFixture(t, dir)
+		defer finish()
+		g.origin = endpoint
+		g.reserve = func() (string, error) { return id, nil }
+		g.send = func(hostTarget, tk.Output) error { return tsffrontend.ErrReviewRequired }
+		if g.deliver(g.ticket(), "one", tk.Output{Key: "ShiftLeft"}) == nil || !g.blocked {
+			os.Exit(21)
+		}
+		os.Exit(22)
+	}
+	dir := t.TempDir()
+	child := exec.Command(os.Args[0], "-test.run=^TestR2ClosedProofAfterCrash$")
+	child.Env = append(os.Environ(), key+"="+dir)
+	if err, ok := child.Run().(*exec.ExitError); !ok || err.ExitCode() != 22 {
+		t.Fatal("crash site", err)
+	}
+	for _, stage := range []string{"refuse", "disk", "confirm"} {
+		g, finish := guardedFixture(t, dir)
+		g.reserve = func() (string, error) { t.Fatal("no re-reserve"); return "", nil }
+		g.send = func(hostTarget, tk.Output) error { t.Fatal("replayed edit"); return nil }
+		e := g.pending
+		proof := tsffrontend.TerminalProof{ID: id, Endpoint: endpoint, Receipt: "closed32r2-" + id}
+		if !g.blocked || g.origin != endpoint || e == nil || g.observeProof(proof, e) || !g.observeProof(proof, nil) || g.acknowledge(e) {
+			t.Fatal("automatic recovery", stage)
+		}
+		for _, bad := range []tsffrontend.TerminalProof{
+			{ID: id, Endpoint: endpoint, Receipt: "done32r2-" + id},
+			{ID: id, Endpoint: [32]byte{91}, Receipt: proof.Receipt},
+			{ID: id, Endpoint: endpoint, Receipt: "closed32-" + id},
+			{ID: id + "0", Endpoint: endpoint, Receipt: proof.Receipt},
+		} {
+			if g.observeProof(bad, e) || g.acknowledge(e) {
+				t.Fatal("mismatch accepted")
+			}
+		}
+		if g.observeProof(proof, &reviewEvent{}) {
+			t.Fatal("obsolete gesture")
+		}
+		if stage != "refuse" {
+			if !g.observeProof(proof, e) {
+				t.Fatal("recheck")
+			}
+			if stage == "disk" {
+				g.store.(*diskDelivery).record.Close()
+			}
+			if g.acknowledge(e) != (stage == "confirm") || g.acknowledge(e) {
+				t.Fatal("acknowledge", stage)
+			}
+		}
+		finish()
+		b, err := os.ReadFile(filepath.Join(dir, recordFile))
+		want := "YIME4-P"
+		if stage == "confirm" {
+			want = "YIME4-R"
+		}
+		if err != nil || len(b) != boundSize || string(b[:7]) != want {
+			t.Fatal("durable phase", stage)
+		}
+		for i := range b {
+			b[i] ^= 1
+			if _, _, ok := readSlot(b); ok {
+				t.Fatal("torn record", i)
+			}
+			b[i] ^= 1
+		}
+	}
+}
+
+func TestR2RejectUnboundOldRecords(t *testing.T) {
+	for _, state := range []string{"YIME3-P", "YIME3-R"} {
+		dir := t.TempDir()
+		before := slot(state, hostTarget{1, 2, 3, 4}, []byte("0123456789abcdef"))
+		path := filepath.Join(dir, recordFile)
+		if err := os.WriteFile(path, before, 0600); err != nil {
+			t.Fatal(err)
+		}
+		g, finish := guardedFixture(t, dir)
+		a := &ui{host: g}
+		a.enableGuardedDelivery()
+		if !g.blocked || !g.legacyPending || g.acknowledge(g.pending) {
+			t.Fatal("old record promoted")
+		}
+		finish()
+		after, err := os.ReadFile(path)
+		if err != nil || string(before) != string(after) {
+			t.Fatal("changed old record")
+		}
+	}
+}
+
+type exitFixture struct {
+	signaled      bool
+	waits, closes int
+}
+
+func (p *exitFixture) Exited() bool {
+	p.waits++
+	return p.signaled
+}
+
+func (p *exitFixture) Close() { p.closes++ }
+
+func TestR2ReleaseNeedsOriginalExitOrACK(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	origin := [32]byte{9, 2}
+	for _, mode := range []string{"ack", "exit", "pid-reuse", "foreign-id", "foreign-activation", "foreign-target", "restart", "clipboard", "pending", "r-write", "damaged", "pending-on-disk"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			g, finish := guardedFixture(t, dir)
+			defer func() { finish() }()
+			proc := &exitFixture{}
+			original := g.current()
+			g.reserve = func() (string, error) {
+				g.origin = origin
+				g.witness = &releaseWitness{id, original, origin, proc}
+				return id, nil
+			}
+			writes := 0
+			g.send = func(hostTarget, tk.Output) error {
+				writes++
+				if mode == "pending" {
+					return tsffrontend.ErrReviewRequired
+				}
+				if mode == "r-write" {
+					g.store.(*diskDelivery).record.Close()
+				}
+				return nil
+			}
+			acks := 0
+			g.release = func(got string) error {
+				acks++
+				if got != id {
+					t.Fatal("wrong operation")
+				}
+				if mode == "ack" {
+					return nil
+				}
+				return tsffrontend.ErrUnverified
+			}
+			action := tk.Output{Text: "x"}
+			if mode == "clipboard" {
+				action = tk.Output{Key: "CtrlC"}
+			}
+			err := g.deliver(g.ticket(), "one", action)
+			if writes != 1 || (err == nil) != (mode == "ack") {
+				t.Fatal("unexpected initial delivery", err)
+			}
+			if mode == "ack" {
+				if acks != 1 || proc.waits != 0 || proc.closes != 1 || g.unreleasedID != "" {
+					t.Fatal("ACK must win")
+				}
+				return
+			}
+			proc.signaled = mode != "pid-reuse"
+			if mode == "pending" || mode == "r-write" {
+				if !g.blocked || g.recoveryID != id || g.unreleasedID != "" || acks != 0 || proc.waits != 0 || g.acknowledge(g.pending) {
+					t.Fatal("process evidence affected pending edit")
+				}
+				finish()
+				g, finish = guardedFixture(t, dir)
+				if !g.blocked || g.recoveryID != id || g.origin != origin || g.witness != nil {
+					t.Fatal("pending lost")
+				}
+				return
+			}
+			if acks != 1 || g.unreleasedID != id || g.blocked {
+				t.Fatal("lost R")
+			}
+			switch mode {
+			case "foreign-id":
+				g.witness.id = "1123456789abcdef0123456789abcdef"
+			case "foreign-activation":
+				g.witness.endpoint[0]++
+			case "foreign-target":
+				g.witness.target.Thread++
+			case "restart":
+				finish()
+				g, finish = guardedFixture(t, dir)
+				if g.witness != nil || proc.closes != 1 {
+					t.Fatal("reopened PID after restart")
+				}
+			case "damaged", "pending-on-disk":
+				d := g.store.(*diskDelivery)
+				body := []byte(d.pending)
+				if mode == "damaged" {
+					body[80] ^= 1
+				} else {
+					body = boundSlot("YIME3-P", original, body[7:23], origin)
+				}
+				if err := d.write(string(body)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			other := original
+			other.Window++
+			g.current = func() hostTarget { return other }
+			err = g.finishRelease(other, func(string) error {
+				t.Fatal("foreign ACK attempted")
+				return nil
+			})
+			if (err == nil) != (mode == "exit") || writes != 1 {
+				t.Fatal("wrong release decision", mode, err)
+			}
+			if mode == "exit" {
+				if g.unreleasedID != "" || proc.closes != 1 || g.witness != nil {
+					t.Fatal("witness retained")
+				}
+			} else if g.unreleasedID != id || g.origin != origin {
+				t.Fatal("cleanup obligation lost")
+			}
+			finish()
+			finish = func() {}
+			b, err := os.ReadFile(filepath.Join(dir, recordFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "exit" {
+				if string(b) != string(slot("YIME3-C", hostTarget{}, nil)) {
+					t.Fatal("missing durable clean slot")
+				}
+			} else if len(b) != boundSize || (mode == "pending-on-disk" && string(b[:7]) != "YIME4-P") ||
+				(mode != "pending-on-disk" && string(b[:7]) != "YIME4-R") {
+				t.Fatal("unexpected slot rewrite")
+			}
+		})
+	}
+}

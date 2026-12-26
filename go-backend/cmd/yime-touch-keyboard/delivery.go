@@ -30,13 +30,47 @@ type deliveryTicket struct {
 
 // Only the installed four-board frontend attaches a persistent store.
 type deliveryStore interface {
-	begin(hostTarget, string) (string, error)
+	begin(hostTarget, string, [32]byte) (string, error)
 	stageRelease(hostTarget, string) error
 	settle() error
 }
 
+// A process signal can only discharge a matching durable R. No operation
+// or review decision is ever derived from it.
+type releaseWitness struct {
+	id       string
+	target   hostTarget
+	endpoint [32]byte
+	process  interface {
+		Exited() bool
+		Close()
+	}
+}
+
+func (g *deliveryGate) dropWitness() {
+	if w := g.witness; w != nil {
+		g.witness = nil
+		w.process.Close()
+	}
+}
+
+func directReleaseEligible(text, key string) bool {
+	if text != "" {
+		return key == ""
+	}
+	switch key {
+	case "Enter", "Tab", "Backspace", "Delete", "ArrowLeft", "ArrowRight", "Home", "End", "SelectAll",
+		"LineUp", "LineDown", "LineStart", "LineEnd", "PageUp", "PageDown",
+		"PairRound", "PairSquare", "PairBook", "PairSingle", "PairDouble", "PairASCII", "PasteText":
+		return true
+	}
+	return false
+}
+
 type deliveryGate struct {
+	witness *releaseWitness
 	// Installed four-board callbacks. Only the exclusive, settled owner reserves.
+	origin                  [32]byte // pinned through P and R, never inferred from a later bind
 	reserve                 func() (string, error)
 	release                 func(string) error
 	unreleasedID            string // only after durable settlement, never an edit retry
@@ -116,16 +150,44 @@ func (g *deliveryGate) recordSettlement(target hostTarget) error {
 	return nil
 }
 
+func (g *deliveryGate) hasRelease(id string, target hostTarget, endpoint [32]byte) bool {
+	if id == "" || g.unreleasedID != id || g.unreleasedTarget != target || g.origin != endpoint ||
+		g.blocked || g.legacyPending || g.pending != nil || g.recoveryID != "" || g.store == nil {
+		return false
+	}
+	if endpoint == ([32]byte{}) {
+		return g.witness == nil // unbound standalone fixtures, ACK only
+	}
+	d, ok := g.store.(interface {
+		matchesRelease(hostTarget, string, [32]byte) bool
+	})
+	return ok && d.matchesRelease(target, id, endpoint)
+}
+
 // A cleanup may only free the matching receipt. It can never submit an edit.
 func (g *deliveryGate) finishRelease(target hostTarget, release func(string) error) error {
 	if g.unreleasedID == "" {
 		return nil
 	}
-	if g.blocked || g.store == nil || release == nil || target != g.unreleasedTarget || target != g.current() ||
-		release(g.unreleasedID) != nil || g.store.settle() != nil {
-		return errors.New("已结算，等待原正文确认释放；不重发")
+	wait := errors.New("已结算，等待原正文确认释放；不重发")
+	id, original, endpoint := g.unreleasedID, g.unreleasedTarget, g.origin
+	if !g.hasRelease(id, original, endpoint) {
+		return wait
 	}
+	ack := release != nil && target == original && target == g.current() && release(id) == nil
+	if !ack {
+		w := g.witness
+		if w == nil || w.id != id || w.target != original || endpoint == ([32]byte{}) ||
+			w.endpoint != endpoint || !w.process.Exited() {
+			return wait
+		}
+	}
+	if !g.hasRelease(id, original, endpoint) || g.store.settle() != nil {
+		return wait
+	}
+	g.dropWitness()
 	g.unreleasedID, g.unreleasedTarget = "", hostTarget{}
+	g.origin = [32]byte{}
 	return nil
 }
 
@@ -148,23 +210,29 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 		var reserved string
 		if g.reserve != nil {
 			text, key, extend, err := tsfEdit(o)
-			_, _, capErr := tsffrontend.ProtectedEdit(text, key, extend)
+			normalized, _, capErr := tsffrontend.ProtectedEdit(text, key, extend)
 			if err != nil || capErr != nil {
 				g.noteOutcome(o, "明确未发送")
 				g.last = tsffrontend.ErrNoTerminalCapability.Error()
 				return tsffrontend.ErrNoTerminalCapability
 			}
+			g.dropWitness()
 			reserved, err = g.reserve()
+			if !directReleaseEligible(text, normalized) {
+				g.dropWitness()
+			}
 			if err != nil || reserved == "" || !g.valid(t) {
+				g.dropWitness()
 				g.noteOutcome(o, "明确未发送")
 				g.invalidate("未取得交付编号，未发送")
 				return hostEditNotSent{errors.New(g.last)}
 			}
 		}
-		rid, err := g.store.begin(t.target, reserved)
+		rid, err := g.store.begin(t.target, reserved, g.origin)
 		g.recoveryID = rid
 		if err != nil {
 			g.noteOutcome(o, "明确未发送")
+			g.dropWitness()
 			g.pause(false)
 			g.last = "未结算记录写入失败，未发送"
 			return hostEditNotSent{fmt.Errorf("%s: %w", g.last, err)}
@@ -173,6 +241,11 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 	// No deferred settlement: a panic or process exit must leave the record.
 	err := g.dispatch(t, o)
 	if !g.blocked && g.store != nil {
+		// A local transport refusal may leave an unused reservation.
+		// Keep that path ACK-only, even if no body was sent.
+		if err != nil && err != tsffrontend.ErrNotExecuted {
+			g.dropWitness()
+		}
 		if saveErr := g.recordSettlement(t.target); saveErr != nil {
 			g.pause(false)
 			g.reviewTarget = t.target
@@ -316,7 +389,34 @@ func (g *deliveryGate) unknownSummary() string {
 
 // Each event belongs to a single synchronous send. Never infer termination
 // from a probe, a window closing, or elapsed time.
-type reviewEvent struct{ terminal, running bool }
+type reviewEvent struct {
+	terminal, running bool
+	proof             tsffrontend.TerminalProof
+	confirmed         bool
+}
+
+// Discovery can only arm the button. A conflicting receipt never replaces
+// the first one; the second read must follow a gesture on this exact event.
+func (g *deliveryGate) observeProof(proof tsffrontend.TerminalProof, click *reviewEvent) bool {
+	e := g.pending
+	if !g.blocked || e == nil || g.current() != g.reviewTarget || g.legacyPending || g.inFlight || g.origin == ([32]byte{}) ||
+		proof.Endpoint != g.origin || proof.ID == "" || proof.ID != g.recoveryID {
+		return false
+	}
+	switch proof.Receipt {
+	case "done32r2-" + proof.ID, "none32r2-" + proof.ID, "closed32r2-" + proof.ID:
+	default:
+		return false
+	}
+	if e.proof.ID != "" && e.proof != proof {
+		return false
+	}
+	if click != nil && (click != e || !e.terminal || e.proof != proof) {
+		return false
+	}
+	e.proof, e.terminal, e.running, e.confirmed = proof, true, false, click != nil
+	return true
+}
 
 func (g *deliveryGate) pause(terminal bool) {
 	if g.blocked {
@@ -328,6 +428,12 @@ func (g *deliveryGate) pause(terminal bool) {
 func (g *deliveryGate) acknowledge(e *reviewEvent) bool {
 	if g.legacyPending || !g.blocked || g.inFlight || e == nil || e != g.pending || !e.terminal {
 		return false
+	}
+	if g.origin != ([32]byte{}) {
+		if !e.confirmed || e.proof.Endpoint != g.origin || e.proof.ID != g.recoveryID || g.current() != g.reviewTarget {
+			return false
+		}
+		e.confirmed = false
 	}
 	if g.store != nil {
 		if err := g.recordSettlement(g.reviewTarget); err != nil {

@@ -101,6 +101,7 @@ type Transport interface {
 }
 type Client struct {
 	reservation  string
+	lastProof    TerminalProof
 	mu           sync.Mutex
 	transport    Transport
 	sequence     uint64
@@ -131,7 +132,7 @@ func BindWithTrace(t Transport, window, focus uint64, trace *Trace) (*Client, er
 		t.Close()
 		return nil, errors.New("missing foreground/focus window")
 	}
-	if err := c.call("bind", map[string]any{"window": window, "focus": focus}, "bound", 0); err != nil {
+	if err := c.call("bind32r2", map[string]any{"window": window, "focus": focus}, "bound32r2", 0); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -163,7 +164,7 @@ func (c *Client) callLocked(operation string, fields map[string]any, outcome str
 			}
 		}
 	}
-	mutating := operation == "edit" || operation == "key" || operation == "edit32"
+	mutating := operation == "edit" || operation == "key" || operation == "edit32r2"
 	if c.closed {
 		c.record(event, "closed")
 		if mutating {
@@ -187,13 +188,13 @@ func (c *Client) callLocked(operation string, fields map[string]any, outcome str
 	c.sequence++
 	event.Sequence = c.sequence
 	request := map[string]any{"version": 2, "sequence": c.sequence, "operation": operation}
-	if operation != "bind" {
+	if operation != "bind32r2" {
 		request["activationId"], request["generation"] = c.activationID, c.generation
 	}
 	for k, v := range fields {
 		request[k] = v
 	}
-	if mutating && operation != "edit32" && c.reservation != "" {
+	if mutating && operation != "edit32r2" && c.reservation != "" {
 		return fail(&ActionSettledError{NotDispatched: true, Reason: "reserved"})
 	}
 	raw, err := json.Marshal(request)
@@ -231,37 +232,47 @@ func (c *Client) callLocked(operation string, fields map[string]any, outcome str
 		return fail(errors.New("invalid TSF response; session stopped, no replay"))
 	}
 	event.ReplyGeneration = r.Generation
-	event.ActivationChanged = operation != "bind" && r.ActivationID != c.activationID
-	changed := operation != "bind" && (r.ActivationID != c.activationID || r.Generation != c.generation)
+	event.ActivationChanged = operation != "bind32r2" && r.ActivationID != c.activationID
+	changed := operation != "bind32r2" && (r.ActivationID != c.activationID || r.Generation != c.generation)
 	// Protected replies never fall through to the legacy key/applied parser.
 	switch operation {
-	case "reserve32", "edit32", "proof32", "settle32":
+	case "reserve32r2", "edit32r2", "proof32r2", "settle32r2":
 		if changed || !r.OK || r.Reason != "" {
 			return fail(ErrUnverified)
 		}
 		switch operation {
-		case "reserve32":
-			id, ok := strings.CutPrefix(r.Outcome, "reserved32-")
+		case "reserve32r2":
+			id, ok := strings.CutPrefix(r.Outcome, "reserved32r2-")
 			if !ok || !validRecoveryID(id) {
 				return fail(ErrUnverified)
 			}
 			c.reservation = id
-		case "settle32":
-			if r.Outcome != "settled32-"+outcome {
+		case "settle32r2":
+			if r.Outcome != "settled32r2-"+outcome {
 				return fail(ErrUnverified)
 			}
 		default:
 			switch r.Outcome {
-			case "done32-" + outcome:
-			case "none32-" + outcome:
-				if operation == "edit32" {
+			case "closed32r2-" + outcome:
+				// An immediate closed receipt pauses just like a lost reply.
+				// Only independent read-only queries can arm human review.
+				if operation == "edit32r2" {
+					stage = "review-required"
+					return fail(ErrReviewRequired)
+				}
+			case "done32r2-" + outcome:
+			case "none32r2-" + outcome:
+				if operation == "edit32r2" {
 					return ErrNotExecuted
 				}
-			case "busy32-" + outcome:
+			case "busy32r2-" + outcome:
 				return fail(ErrInTransit)
 			default:
 				return fail(ErrUnverified)
 			}
+		}
+		if operation == "proof32r2" {
+			c.lastProof = TerminalProof{Endpoint: c.endpoint(), ID: outcome, Receipt: r.Outcome}
 		}
 		c.record(event, "verified")
 		return nil
@@ -331,7 +342,7 @@ func (c *Client) callLocked(operation string, fields map[string]any, outcome str
 	}
 	if !r.OK || r.Outcome != outcome || r.Reason != "" {
 		stage = "unconfirmed"
-		if !r.OK && operation == "bind" && r.Outcome == "bind-rejected" && knownBindReason(r.Reason) {
+		if !r.OK && operation == "bind32r2" && r.Outcome == "bind-rejected" && knownBindReason(r.Reason) {
 			return fail(fmt.Errorf("TSF bind rejected: %s", r.Reason))
 		}
 		if operation == "status" && r.OK && r.Outcome == "unavailable" && knownStatusReason(r.Reason) {
@@ -340,7 +351,7 @@ func (c *Client) callLocked(operation string, fields map[string]any, outcome str
 		}
 		return fail(fmt.Errorf("TSF %s was not confirmed; session stopped, no replay", operation))
 	}
-	if operation == "bind" {
+	if operation == "bind32r2" {
 		c.activationID, c.generation = r.ActivationID, r.Generation
 	}
 	c.record(event, outcome)

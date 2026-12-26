@@ -87,20 +87,28 @@ func (a *ui) pollAutoFocus(now time.Time) {
 		adopt := stable && a.autoFocusAllowed() && !a.host.blocked && f.matches(r, current)
 		if a.reviewing() && r.binding {
 			if a.host.pending != nil && r.reviewID != "" && r.reviewID == a.host.recoveryID {
+				a.host.pending.confirmed = false
 				a.host.pending.running = errors.Is(r.err, tsffrontend.ErrInTransit)
 			}
 			a.review.ok = stable && allowed && a.autoFocusAllowed() && f.matches(r, current) && r.client != nil && r.err == nil && r.reviewID == a.host.recoveryID && (r.reviewID == "" || current == a.host.reviewTarget)
 			a.review.target, a.review.gen = current, f.generation
 			if a.review.ok && r.reviewID != "" && a.host.pending != nil {
-				a.host.pending.terminal = true
+				if a.host.origin != ([32]byte{}) {
+					a.review.ok = a.host.observeProof(r.proof, r.confirm)
+				} else {
+					a.host.pending.terminal = true // standalone fixture
+				}
 				if r.confirm != nil && r.confirm == a.host.pending && a.canContinue() && len(a.review.held) == 0 && len(a.nativeCN.contacts) == 0 {
 					a.resumeAutoFocus(r.confirm)
 					if !a.host.blocked && a.host.unreleasedID != "" {
-						if err := a.host.finishRelease(r.target, sessionRelease(r.client)); err != nil {
+						if err := a.host.finishRelease(r.target, sessionRelease(r.client, a.host.origin)); err != nil {
 							a.status = err.Error()
 						}
 					}
 				}
+			}
+			if a.host.pending != nil {
+				a.host.pending.confirmed = false
 			}
 			if r.client != nil {
 				go r.client.Close()
@@ -117,7 +125,7 @@ func (a *ui) pollAutoFocus(now time.Time) {
 			} else {
 				a.hostBusy = true
 				a.cancel()
-				err := a.host.finishRelease(current, sessionRelease(r.client))
+				err := a.host.finishRelease(current, sessionRelease(r.client, a.host.origin))
 				if err == nil {
 					err = a.host.bindAutomatic(current)
 				}
@@ -363,7 +371,13 @@ func (a *ui) reviewUp(id uint32, x, y int32) bool {
 	return true
 }
 
-func sessionRelease(client frontendSession) func(string) error {
+func sessionRelease(client frontendSession, endpoint [32]byte) func(string) error {
+	if endpoint != ([32]byte{}) {
+		c, ok := client.(interface{ Endpoint() [32]byte })
+		if !ok || c.Endpoint() != endpoint {
+			return nil
+		}
+	}
 	if c, ok := client.(interface{ ReleaseTerminal(string) error }); ok {
 		return c.ReleaseTerminal
 	}

@@ -98,8 +98,8 @@ func (f *fakeTransport) Exchange(b []byte) ([]byte, error) {
 	_ = json.Unmarshal(b, &q)
 	f.requests = append(f.requests, q)
 	outcome := "applied"
-	if q["operation"] == "bind" {
-		outcome = "bound"
+	if q["operation"] == "bind32r2" {
+		outcome = "bound32r2"
 	} else if q["operation"] == "status" {
 		outcome = "ready"
 	} else if q["operation"] == "key" {
@@ -315,10 +315,10 @@ func TestHostKeyOutcomes(t *testing.T) {
 
 func TestReplyRejectsDuplicateAndNull(t *testing.T) {
 	for _, raw := range []string{
-		`{"version":2,"sequence":1,"ok":true,"outcome":"bound","retryAllowed":null,"activationId":"a","generation":1}`,
-		`{"version":2,"sequence":1,"ok":false,"ok":true,"outcome":"bound","retryAllowed":false,"activationId":"a","generation":1}`,
-		`{"version":2,"sequence":1,"ok":true,"outcome":"bound","retryAllowed":false,"activationId":"a","activationId":"b","generation":1}`,
-		`{"version":2,"sequence":1,"ok":true,"outcome":"bound","retryAllowed":false,"activationId":"a","generation":null}`,
+		`{"version":2,"sequence":1,"ok":true,"outcome":"bound32r2","retryAllowed":null,"activationId":"a","generation":1}`,
+		`{"version":2,"sequence":1,"ok":false,"ok":true,"outcome":"bound32r2","retryAllowed":false,"activationId":"a","generation":1}`,
+		`{"version":2,"sequence":1,"ok":true,"outcome":"bound32r2","retryAllowed":false,"activationId":"a","activationId":"b","generation":1}`,
+		`{"version":2,"sequence":1,"ok":true,"outcome":"bound32r2","retryAllowed":false,"activationId":"a","generation":null}`,
 	} {
 		if validReplyObject([]byte(raw)) {
 			t.Fatal("ambiguous receipt accepted")
@@ -343,7 +343,7 @@ func TestStatusIsReadOnlyAndPinsBoundIdentity(t *testing.T) {
 			t.Fatalf("wrong wire identity: %+v", q)
 		}
 		if i == 0 {
-			if len(q) != 5 || q["operation"] != "bind" || q["activationId"] != nil || q["generation"] != nil {
+			if len(q) != 5 || q["operation"] != "bind32r2" || q["activationId"] != nil || q["generation"] != nil {
 				t.Fatalf("bind did not establish a new identity: %+v", q)
 			}
 			continue
