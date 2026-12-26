@@ -5,145 +5,350 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
-
-	"github.com/tsaanghwang/Yime/go-backend/internal/installed18uidentity"
+	"runtime"
 	"testing"
 	"time"
 
+	"github.com/tsaanghwang/Yime/go-backend/internal/installed18uidentity"
 	"github.com/tsaanghwang/Yime/go-backend/internal/tsffrontend"
 )
 
+// A scripted endpoint pins every request to a session, sequence and ticket.
+// Replies come from the script, never from an ID supplied by the client.
+type traceCall struct {
+	session, sequence uint64
+	op, stage, id     string
+}
+
+func traceScript(failure string) []traceCall {
+	var calls []traceCall
+	var session, seq uint64
+	add := func(op, stage, id string) {
+		seq++
+		calls = append(calls, traceCall{session, seq, op, stage, id})
+	}
+	bind := func() {
+		session++
+		seq = 0
+		add("bind", "bound", "")
+	}
+	edit := func(i int) {
+		id := fmt.Sprintf("%032x", i)
+		add("status", "ready", "")
+		add("reserve32", "verified", id)
+		add("edit32", "verified", id)
+		add("settle32", "verified", id)
+	}
+	bind()
+	for i := 1; i <= 7; i++ {
+		edit(i)
+	}
+	id := fmt.Sprintf("%032x", 8)
+	switch failure {
+	case "status":
+		add("status", "identity-changed", "")
+		bind()
+	case "settled":
+		// The edit has a valid terminal receipt. Only the release ACK
+		// changes generation. On reconnect only settle32 may repeat.
+		add("status", "ready", "")
+		add("reserve32", "verified", id)
+		add("edit32", "verified", id)
+		add("settle32", "invalid-reply", id)
+		bind()
+		add("settle32", "verified", id)
+	case "lost", "changed":
+		add("status", "ready", "")
+		add("reserve32", "verified", id)
+		add("edit32", map[string]string{"lost": "transport-error", "changed": "invalid-reply"}[failure], id)
+		// Both discovery and the subsequent review click must obtain
+		// independent proof from the original endpoint before release.
+		bind()
+		add("proof32", "verified", id)
+		bind()
+		add("proof32", "verified", id)
+		add("settle32", "verified", id)
+		bind()
+	}
+	edit(9)
+	return calls
+}
+
+type tracedHost struct {
+	t                   *testing.T
+	store               *diskDelivery
+	calls               []traceCall
+	session             uint64
+	backspaces, inserts int
+}
+
 type tracedPipe struct {
-	edits int
-	fail  string
+	host    *tracedHost
+	session uint64
 }
 
 func (p *tracedPipe) Close() error { return nil }
 func (p *tracedPipe) Exchange(b []byte) ([]byte, error) {
+	h := p.host
 	var q struct {
-		Operation string
-		Sequence  uint64
+		Version                             int
+		Operation, ActivationID             string
+		Sequence, Generation, Window, Focus uint64
+		RecoveryID, Key, Text               *string
+		Extend                              *bool
 	}
-	if err := json.Unmarshal(b, &q); err != nil {
-		return nil, err
+	invalid := func(reason string) ([]byte, error) {
+		h.t.Errorf("%s: session %d, sequence %d, operation %s", reason, p.session, q.Sequence, q.Operation)
+		return nil, errors.New(reason)
 	}
-	r := tsffrontend.Reply{Version: 2, Sequence: q.Sequence, OK: true, ActivationID: "fixture", Generation: 7}
-	switch q.Operation {
+	if err := json.Unmarshal(b, &q); err != nil || len(h.calls) == 0 {
+		return invalid("malformed or extra request")
+	}
+	c := h.calls[0]
+	if q.Version != 2 || c.session != p.session || q.Sequence != c.sequence || q.Operation != c.op {
+		return invalid("unexpected request or replay")
+	}
+	h.calls = h.calls[1:]
+	if c.op == "bind" {
+		if q.Window != 11 || q.Focus != 12 {
+			return invalid("wrong target")
+		}
+	} else if q.ActivationID != "fixture" || q.Generation != 7 {
+		return invalid("wrong binding")
+	}
+	if c.op == "edit32" || c.op == "settle32" {
+		if q.RecoveryID == nil || *q.RecoveryID != c.id {
+			return invalid("wrong receipt")
+		}
+	} else if q.RecoveryID != nil {
+		return invalid("unexpected receipt in request")
+	}
+	if c.op != "edit32" && (q.Key != nil || q.Text != nil || q.Extend != nil) {
+		return invalid("mutation outside edit32")
+	}
+	if c.op == "edit32" || c.op == "proof32" || c.op == "settle32" {
+		state := "YIME3-P"
+		if c.op == "settle32" {
+			state = "YIME3-R"
+		}
+		if !h.hasSlot(state, c.id) {
+			return invalid("missing durable delivery state")
+		}
+	}
+	r := tsffrontend.Reply{Version: 2, Sequence: c.sequence, OK: true, ActivationID: "fixture", Generation: 7}
+	switch c.op {
 	case "bind":
 		r.Outcome = "bound"
 	case "status":
 		r.Outcome = "ready"
-		if p.fail == "status" {
-			r.Generation++
+	case "reserve32":
+		r.Outcome = "reserved32-" + c.id
+	case "edit32":
+		if q.Key == nil || q.Text == nil || q.Extend == nil || *q.Extend {
+			return invalid("invalid edit")
 		}
-	case "edit", "key":
-		p.edits++
-		if p.fail == "lost" {
-			return nil, errors.New("fixture dropped reply")
+		if p.session == 1 {
+			if *q.Key != "Backspace" || *q.Text != "" {
+				return invalid("expected backspace")
+			}
+			h.backspaces++
+		} else {
+			if *q.Key != "" || *q.Text != "中文𠀀" {
+				return invalid("expected new candidate")
+			}
+			h.inserts++
 		}
-		r.Outcome = "applied"
-		if q.Operation == "key" {
-			r.Outcome = "delivered"
-		}
-		// The target changed right after the key reached the application.
-		if p.fail == "settled" {
-			r.Generation++
-		}
+		r.Outcome = "done32-" + c.id
+	case "proof32":
+		r.Outcome = "done32-" + c.id
+	case "settle32":
+		r.Outcome = "settled32-" + c.id
 	default:
-		return nil, errors.New("unexpected operation")
+		return invalid("unsupported operation")
+	}
+	switch c.stage {
+	case "transport-error":
+		return nil, errors.New("fixture dropped reply")
+	case "invalid-reply", "identity-changed":
+		r.Generation++
 	}
 	return json.Marshal(r)
 }
 
+func (h *tracedHost) hasSlot(state, id string) bool {
+	var buf [slotSize]byte
+	if h.store.record == nil {
+		return false
+	}
+	if _, err := h.store.record.ReadAt(buf[:], 0); err != nil {
+		return false
+	}
+	target, got, ok := readSlot(buf[:])
+	want := hostTarget{11, 12, 13, 14}
+	if state == "YIME3-C" {
+		want = hostTarget{}
+	}
+	return ok && string(buf[:7]) == state && got == id && target == want
+}
+
 func TestCN55TraceReleaseToReceiptAndRecovery(t *testing.T) {
-	for _, failure := range []string{"lost", "status", "settled"} {
+	for _, failure := range []string{"lost", "status", "settled", "changed"} {
 		t.Run(failure, func(t *testing.T) {
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
 			trace := tsffrontend.NewTrace()
-			first, next := &tracedPipe{}, &tracedPipe{}
-			current := first
-			a, _ := autoUIFixture(t, func(hostTarget) (frontendSession, error) {
-				return tsffrontend.BindWithTrace(current, 11, 12, trace)
+			script := traceScript(failure)
+			h := &tracedHost{t: t, calls: script}
+			a, _ := autoUIFixture(t, func(target hostTarget) (frontendSession, error) {
+				if target != (hostTarget{11, 12, 13, 14}) {
+					return nil, errors.New("foreign target")
+				}
+				h.session++
+				return tsffrontend.BindWithTrace(&tracedPipe{h, h.session}, uint64(target.Window), uint64(target.Focus), trace)
 			})
-			n := nativeCNFixture(t)
+			attachFour(t, a)
+			a.o.Preview, a.o.TrayPreview = false, false
 			a.o.NativeCN = true
-			a.nativeCN, a.s = n.nativeCN, n.s
 			a.edits.trace = trace
+			defer runGuard(t.TempDir(), a.host)()
+			var ok bool
+			if h.store, ok = a.host.store.(*diskDelivery); !ok || a.host.blocked {
+				t.Fatal("could not initialize isolated delivery guard")
+			}
+			a.enableGuardedDelivery()
 			now := time.Now()
 			settleAutoUI(t, a, now, func() bool { return a.tsf != nil })
+			backspace := findFour(t, a, "Backspace")
 			for i := 0; i < 7; i++ {
-				nativeTap(t, a, "CN.CTL.backspace")
+				nativeTap(t, a, backspace)
+				if h.backspaces != i+1 || a.host.blocked || !h.hasSlot("YIME3-C", "") {
+					t.Fatal("seven confirmed edits should not latch review", h.backspaces)
+				}
 			}
-			if first.edits != 7 || a.host.blocked {
-				t.Fatal("seven confirmed edits should not latch review", first.edits)
-			}
-			first.fail = failure
-			nativeTap(t, a, "CN.CTL.backspace")
-			// Backspace is a host key. Only a lost receipt leaves its outcome unknown.
-			review := failure == "lost"
+			nativeTap(t, a, backspace)
+			review := failure == "lost" || failure == "changed"
 			if a.host.blocked != review || a.tsf != nil || !a.preview.fault {
 				t.Fatal("wrong revocation state")
 			}
-			nativeTap(t, a, "CN.SOUND.M06")
-			current = next
+			nativeTap(t, a, findFour(t, a, "N10"))
+			id := fmt.Sprintf("%032x", 8)
 			if review {
-				a.pollAutoFocus(now.Add(time.Second))
-				if a.follow.pending || !a.host.blocked {
-					t.Fatal("automatic rebind")
+				if a.host.pending == nil || a.host.recoveryID != id || !h.hasSlot("YIME3-P", id) || a.bindHost() == nil || a.canContinue() {
+					t.Fatal("unknown edit must stay pending")
 				}
-				simulateReviewedCompletion(t, a)
+				a.resumeAutoFocus(a.host.pending)
+				if !a.host.blocked || a.tsf != nil || a.follow.pending {
+					t.Fatal("premature acknowledgement unlocked the edit")
+				}
+				settleAutoUI(t, a, now.Add(time.Second), func() bool { return !a.follow.pending })
+				if !a.host.blocked || a.tsf != nil || !a.canContinue() || !h.hasSlot("YIME3-P", id) {
+					t.Fatal("proof must enable review without automatic rebind")
+				}
+				gridTap(a, a.nativeCN.four.reviewLayout().confirm)
+				if !a.follow.pending || !a.host.blocked || a.tsf != nil {
+					t.Fatal("click must wait for a fresh proof")
+				}
+			} else if failure == "settled" && (a.host.unreleasedID != id || !h.hasSlot("YIME3-R", id)) {
+				t.Fatal("lost release obligation")
 			}
 			settleAutoUI(t, a, now.Add(2*time.Second), func() bool { return a.tsf != nil })
-			if next.edits != 0 {
-				t.Fatal("old mutation replayed")
+			want := map[string]int{"lost": 8, "status": 7, "settled": 8, "changed": 8}[failure]
+			if h.inserts != 0 || h.backspaces != want || a.host.blocked || a.host.recoveryID != "" || a.host.unreleasedID != "" || !h.hasSlot("YIME3-C", "") {
+				t.Fatal("old mutation replayed or settlement incomplete")
 			}
 			previewAction(t, a.preview, "input", "a", "")
 			box := a.nativeCandidateBox(0, len(a.preview.snapshot.State.Candidates))
 			x, y := (box.L+box.R)/2, (box.T+box.B)/2
 			a.down(77, x, y)
 			a.up(77, x, y)
-			if next.edits != 1 || first.edits != map[string]int{"lost": 8, "status": 7, "settled": 8}[failure] {
-				t.Fatal("wrong edit counts")
+			if h.inserts != 1 || h.backspaces != want || len(h.calls) != 0 || !h.hasSlot("YIME3-C", "") {
+				t.Fatal("wrong edit counts", h.inserts, h.backspaces, len(h.calls))
 			}
-			var actions, ok, paused, confirmed int
-			var issue, resumed bool
-			var action uint64
-			for _, e := range trace.Snapshot().Recent {
-				switch e.Stage {
-				case "release", "release-backspace", "release-candidate":
-					actions++
-					action = e.Index
-				case "exchange", "applied", "delivered", "ready", "identity-changed", "key-settled", "transport-error":
-					if e.Operation != "bind" && (e.Action == 0 || e.Action != action) {
-						t.Fatal("unpaired", e)
-					}
-				}
-				switch e.Stage {
-				case "delivered":
-					if e.Operation == "backspace" && e.Session == 1 {
-						ok++
-					}
-				case "applied":
-					if e.Operation == "insert" && e.Session == 2 && e.Sequence == 3 {
-						resumed = true
-					}
-				case "identity-changed", "key-settled", "transport-error":
-					want := map[string]string{"lost": "transport-error", "status": "identity-changed", "settled": "key-settled"}[failure]
-					issue = e.Stage == want && e.Session == 1 && e.Generation == 7 && (failure == "lost" || e.ReplyGeneration == 8) &&
-						((failure != "status" && e.Operation == "backspace" && e.Sequence == 17) || (failure == "status" && e.Operation == "status" && e.Sequence == 16))
-				case "paused":
-					if e.Blocked {
-						paused++
-					}
-				case "confirmed":
-					confirmed++
-				}
-			}
-			if actions != 9 || ok != 7 || !issue || !resumed || (paused > 0) != review || confirmed != 8 {
-				t.Fatal(actions, ok, issue, resumed, paused, confirmed)
-			}
+			checkDeliveryTrace(t, trace.Snapshot().Recent, script, review)
 		})
+	}
+}
+
+func checkDeliveryTrace(t *testing.T, events []tsffrontend.TraceEvent, calls []traceCall, review bool) {
+	t.Helper()
+	var actions, paused, confirmed, acknowledgements int
+	var action uint64
+	var reply, released bool
+	for _, e := range events {
+		if e.Operation == "ui" {
+			switch e.Stage {
+			case "release", "release-backspace", "release-candidate":
+				actions++
+				if (actions <= 8 && e.Stage != "release-backspace") || (actions == 9 && e.Stage != "release-candidate") {
+					t.Fatal("wrong release", e)
+				}
+				action = e.Index
+				released = false
+			case "acknowledge":
+				acknowledgements++
+				if !review || actions != 8 || e.Blocked {
+					t.Fatal("unexpected acknowledgement", e)
+				}
+			case "paused":
+				if e.Blocked {
+					paused++
+				}
+			case "confirmed":
+				wantAction := confirmed + 1
+				if wantAction == 8 { // The eighth release revoked the session.
+					wantAction = 9
+				}
+				if !released || e.Action != action || actions != wantAction {
+					t.Fatal("unpaired confirmation", e)
+				}
+				confirmed++
+				released = false
+			}
+			continue
+		}
+		if len(calls) == 0 {
+			t.Fatal("extra transport event", e)
+		}
+		c := calls[0]
+		stage, gen, replyGen, paired := "exchange", uint64(7), uint64(0), uint64(0)
+		if c.op == "bind" {
+			gen = 0
+		}
+		if c.op == "status" || c.op == "edit32" {
+			if action == 0 {
+				t.Fatal("missing release", e)
+			}
+			paired = action
+		}
+		if reply {
+			stage = c.stage
+			if c.op == "settle32" && stage == "verified" {
+				released = true
+			}
+			switch stage {
+			case "invalid-reply", "identity-changed":
+				replyGen = 8
+			case "transport-error":
+				replyGen = 0
+			default:
+				replyGen = 7
+			}
+			calls = calls[1:]
+		}
+		if e.Operation != c.op || e.Stage != stage || e.Session != c.session || e.Sequence != c.sequence || e.Action != paired || e.Generation != gen || e.ReplyGeneration != replyGen || e.ActivationChanged {
+			t.Fatalf("unpaired event %+v, want %+v stage %s action %d", e, c, stage, paired)
+		}
+		reply = !reply
+	}
+	wantAcks := 0
+	if review {
+		wantAcks = 1
+	}
+	if actions != 9 || len(calls) != 0 || reply || (paused > 0) != review || confirmed != 8 || acknowledgements != wantAcks {
+		t.Fatal(actions, len(calls), reply, paused, confirmed, acknowledgements)
 	}
 }
 
