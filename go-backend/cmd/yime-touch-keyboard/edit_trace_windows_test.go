@@ -207,7 +207,11 @@ func TestCN55TraceReleaseToReceiptAndRecovery(t *testing.T) {
 					return nil, errors.New("foreign target")
 				}
 				h.session++
-				return tsffrontend.BindWithTrace(&tracedPipe{h, h.session}, uint64(target.Window), uint64(target.Focus), trace)
+				client, err := tsffrontend.BindWithTrace(&tracedPipe{h, h.session}, uint64(target.Window), uint64(target.Focus), trace)
+				if err != nil {
+					return nil, err // Never return a typed nil as a live session.
+				}
+				return client, nil
 			})
 			attachFour(t, a)
 			a.o.Preview, a.o.TrayPreview = false, false
@@ -235,6 +239,7 @@ func TestCN55TraceReleaseToReceiptAndRecovery(t *testing.T) {
 			}
 			nativeTap(t, a, findFour(t, a, "N10"))
 			id := fmt.Sprintf("%032x", 8)
+			rebindAt := now.Add(2 * time.Second)
 			if review {
 				if a.host.pending == nil || a.host.recoveryID != id || !h.hasSlot("YIME3-P", id) || a.bindHost() == nil || a.canContinue() {
 					t.Fatal("unknown edit must stay pending")
@@ -251,10 +256,19 @@ func TestCN55TraceReleaseToReceiptAndRecovery(t *testing.T) {
 				if !a.follow.pending || !a.host.blocked || a.tsf != nil {
 					t.Fatal("click must wait for a fresh proof")
 				}
+				// Drain this click before another timed discovery can start.
+				rebindAt = a.follow.lastAttempt
+				settleAutoUI(t, a, rebindAt, func() bool { return !a.host.blocked || !a.follow.pending })
+				if a.host.blocked || a.host.pending != nil || a.host.unreleasedID != "" || !h.hasSlot("YIME3-C", "") {
+					t.Fatal("click did not verify and release the original receipt")
+				}
 			} else if failure == "settled" && (a.host.unreleasedID != id || !h.hasSlot("YIME3-R", id)) {
 				t.Fatal("lost release obligation")
 			}
-			settleAutoUI(t, a, now.Add(2*time.Second), func() bool { return a.tsf != nil })
+			settleAutoUI(t, a, rebindAt, func() bool { return !a.follow.pending })
+			if a.tsf == nil || a.preview.fault {
+				t.Fatal("fresh session not adopted after settlement")
+			}
 			want := map[string]int{"lost": 8, "status": 7, "settled": 8, "changed": 8}[failure]
 			if h.inserts != 0 || h.backspaces != want || a.host.blocked || a.host.recoveryID != "" || a.host.unreleasedID != "" || !h.hasSlot("YIME3-C", "") {
 				t.Fatal("old mutation replayed or settlement incomplete")
