@@ -302,8 +302,8 @@ HRESULT step(ITfRange* range, TfEditCookie cookie, int direction, td::Recorder* 
     if (strict) {
         if (count>2 || LONG(count)!=direction*moved) return E_UNEXPECTED;
         if (count) {
-            const WCHAR near=direction<0 ? text[count-1] : text[0];
-            if ((IS_HIGH_SURROGATE(near) || IS_LOW_SURROGATE(near)) &&
+            const WCHAR adjacentUnit=direction<0 ? text[count-1] : text[0];
+            if ((IS_HIGH_SURROGATE(adjacentUnit) || IS_LOW_SURROGATE(adjacentUnit)) &&
                 !(count==2 && IS_HIGH_SURROGATE(text[0]) && IS_LOW_SURROGATE(text[1]))) return E_UNEXPECTED;
         }
     }
