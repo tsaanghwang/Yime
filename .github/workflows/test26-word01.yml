@@ -1,0 +1,60 @@
+name: Word 01 native receipt comparison
+on:
+  push:
+    branches: [validation/test26-word01-paste]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7b760569342a6a5d37eef2ed090ea63b709b9bf7
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go-backend/go.mod
+          cache: false
+      - name: Require both original false stops and the lost-receipt stop
+        shell: python {0}
+        run: |
+          import subprocess as sp, json
+          base = "fcdc4262a737fdf335f5aa4f28eea5127df0e77e"
+          assert sp.check_output(["git","rev-parse","HEAD^"],text=True).strip() == base
+          test = "go-backend/cmd/yime-touch-keyboard/four_windows_test.go"
+          sp.run(["git","switch","--detach",base],check=True)
+          try:
+              sp.run(["git","restore","--source=7b760569342a6a5d37eef2ed090ea63b709b9bf7","--",test],check=True)
+              assert sp.check_output(["git","diff","--name-only"],text=True).strip() == test
+              name = "TestFourPasteReceiptThenFocusChange"
+              run = sp.run(["go","test","-count=1","-json","-run","^"+name+"$","./cmd/yime-touch-keyboard"],cwd="go-backend",stdout=sp.PIPE,encoding="utf8")
+              print(run.stdout)
+              events = [json.loads(line) for line in run.stdout.splitlines()]
+              failed = {e["Test"] for e in events if "Test" in e and e["Action"]=="fail"}
+              assert run.returncode == 1 and failed == {name,name+"/delivered",name+"/not-sent"}
+              for case in ("delivered","not-sent"):
+                  assert any(e.get("Test")==name+"/"+case and "keys=[CtrlV] connected=false review=true" in e.get("Output","") for e in events)
+              assert any(e.get("Test")==name+"/lost" and e["Action"]=="pass" for e in events)
+          finally:
+              sp.run(["git","switch","--detach","7b760569342a6a5d37eef2ed090ea63b709b9bf7"],check=True)
+              sp.run(["git","diff","--exit-code","HEAD"],check=True)
+      - name: Fixed four-board and delivery regressions
+        if: always()
+        working-directory: go-backend
+        run: go test -count=1 -v -run "^Test(Four|Delivery|AutoFocus|DiagnosticRejects|DeleteBoundary|Host)" ./cmd/yime-touch-keyboard
+      - name: TSF receipt protocol
+        if: always()
+        working-directory: go-backend
+        run: go test -count=1 -v ./internal/tsffrontend
+      - name: In-memory TSF endpoint
+        if: always()
+        run: |
+          cmake -S YimeTextServiceExperiment -B .generated/word01 -A x64 -DYIME_TOUCH_PRODUCT=ON -DYIME_TOUCH_FRONTEND=ON || exit /b 1
+          cmake --build .generated/word01 --config Release --target YimeTouchFrontendEditTests || exit /b 1
+          .generated\word01\Release\YimeTouchFrontendEditTests.exe
