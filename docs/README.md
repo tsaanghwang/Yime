@@ -21,6 +21,7 @@
 
 | 范围 | 入口 |
 |---|---|
+| YimeCore 56 键触摸盘 | [四套盘面、分版本试用记录和实验归档](testing/touch-keyboard/README.md) |
 | 产品边界 | [双产品计划](project/YIME_DUAL_PRODUCT_DEVELOPMENT_PLAN_2026-09-05.md) |
 | YimeCore 源码与平台实验 | [工具入口](../tools/yimecore/README.md)、[TSF 源码](../YimeTextServiceExperiment/README.md) |
 | Rime/PIME | [Go 后端](../go-backend/README.md)、[Rime 集成](YIME_RIME_INTEGRATION.md) |
