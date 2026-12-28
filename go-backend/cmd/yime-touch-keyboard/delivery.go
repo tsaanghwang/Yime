@@ -13,7 +13,7 @@ type hostEditNotSent struct{ error }
 
 // The TIP reported what happened to one host key and the session then ended.
 // The outcome is known, so the next target is discovered without review.
-type hostKeySettled struct{ error }
+type hostKeySettled struct{ *tsffrontend.KeySettledError }
 
 // A delivery epoch is established by an explicit bind or a verified TIP
 // discovery, never inferred from an UP or an edit response.
@@ -33,6 +33,8 @@ type deliveryGate struct {
 	current func() hostTarget
 	send    func(hostTarget, tk.Output) error
 	last    string
+
+	verifiedHostKeys bool // Only the installed TIP returns host-key receipts.
 }
 
 // Diagnostics pin their target provider for the entire run, including recovery
@@ -83,8 +85,17 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 	}
 	// Consume before calling the OS. A failed/partial/unknown send is never replayed.
 	g.seen[id] = true
-	if err := g.send(t.target, o); err != nil {
-		if o.Text == "" && tsffrontend.ConfirmedNoOp(o.Key, err) && g.valid(t) {
+	err := g.send(t.target, o)
+	noOp := o.Text == "" && tsffrontend.ConfirmedNoOp(o.Key, err)
+	known := err == nil || noOp
+	valid := known && g.valid(t)
+	// Match the TIP's generation-change path when only the local focus
+	// check sees the change. The receipt settles this key alone.
+	if known && !valid && g.verifiedHostKeys && o.Text == "" && tsffrontend.HostKey(o.Key) {
+		err = hostKeySettled{&tsffrontend.KeySettledError{Delivered: err == nil, Reason: "identity-changed"}}
+	}
+	if err != nil {
+		if noOp && valid {
 			g.last = err.Error()
 			return err
 		}
@@ -102,7 +113,7 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 		g.last = "发送失败或结果不明；核对目标文本后重新绑定，不自动补发"
 		return fmt.Errorf("%s: %w", g.last, err)
 	}
-	if !g.valid(t) {
+	if !valid {
 		g.blocked = true
 		g.last = "发送期间焦点变化；结果不明，请核对文本并重新绑定"
 		return fmt.Errorf("%s", g.last)

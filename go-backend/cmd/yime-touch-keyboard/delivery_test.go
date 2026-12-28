@@ -176,6 +176,52 @@ func TestHostEnterPreservesShiftAndConfirmationPolicy(t *testing.T) {
 		t.Fatalf("Chinese Shift+Enter stopped confirming candidate: %+v", outputs)
 	}
 }
+func TestDeliveryPasteFocusAfterReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		verified bool
+		result   error
+		review   bool
+	}{
+		{"delivered", true, nil, false},
+		{"not-sent", true, tsffrontend.ErrKeyNotSent, false},
+		{"unknown", true, errors.New("missing receipt"), true},
+		{"wrong-no-op", true, tsffrontend.ErrDeleteBoundary, true},
+		{"unverified", false, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := hostTarget{1, 2, 3, 4}
+			calls := 0
+			g := deliveryGate{verifiedHostKeys: tc.verified, current: func() hostTarget { return current }}
+			g.send = func(hostTarget, tk.Output) error {
+				calls++
+				current.Focus++
+				return tc.result
+			}
+			if err := g.bind(current); err != nil {
+				t.Fatal(err)
+			}
+			old := g.ticket()
+			paste := tk.Output{Key: "CtrlV"}
+			err := g.deliver(old, "paste", paste)
+			var settled hostKeySettled
+			if err == nil || g.blocked != tc.review || errors.As(err, &settled) == tc.review {
+				t.Fatalf("review=%t err=%v", g.blocked, err)
+			}
+			if !tc.review && settled.Delivered != (tc.result == nil) {
+				t.Fatal("lost delivery classification")
+			}
+			current = old.target
+			if g.valid(old) || (g.bindAutomatic(current) != nil) != tc.review {
+				t.Fatal("incorrect recovery on focus return")
+			}
+			if g.deliver(old, "paste", paste) == nil || calls != 1 {
+				t.Fatal("replayed paste")
+			}
+		})
+	}
+}
+
 func TestDeliveryFailureAndFocusDuringSendBlockUntilExplicitBind(t *testing.T) {
 	for _, kind := range []string{"zero", "partial", "focus"} {
 		t.Run(kind, func(t *testing.T) {

@@ -132,6 +132,69 @@ func TestFourHostKeyOutcomes(t *testing.T) {
 	}
 }
 
+type pasteFocusSession struct {
+	*autoUITestSession
+	target *hostTarget
+}
+
+func (s *pasteFocusSession) Key(key string) error {
+	err := s.autoUITestSession.Key(key)
+	s.target.Focus++ // First local focus check after Key sees a different target.
+	return err
+}
+
+func TestFourPasteReceiptThenFocusChange(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		review bool
+	}{
+		{"delivered", nil, false},
+		{"not-sent", tsffrontend.ErrKeyNotSent, false},
+		{"lost", errors.New("lost key receipt"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			first := &pasteFocusSession{autoUITestSession: &autoUITestSession{keyErr: tc.err}}
+			next := &autoUITestSession{}
+			var peer frontendSession = first
+			a, target := autoUIFixture(t, func(hostTarget) (frontendSession, error) { return peer, nil })
+			first.target = target
+			attachFour(t, a)
+			a.o.Preview, a.o.TrayPreview, a.o.NativeCN = false, false, true
+			now := time.Now()
+			settleAutoUI(t, a, now, func() bool { return a.tsf == first })
+			old := a.host.ticket()
+			peer = next
+			touchKey(t, a, 1, "Ctrl")()
+			touchKey(t, a, 1, "strip.v")()
+			if fmt.Sprint(first.hostKeys) != "[CtrlV]" || a.tsf != nil || a.host.blocked != tc.review || a.nativeCN.ctrlActive() {
+				t.Fatalf("keys=%v connected=%t review=%t status=%s", first.hostKeys, a.tsf != nil, a.host.blocked, a.status)
+			}
+			*target = old.target
+			if a.host.valid(old) {
+				t.Fatal("focus return revived old ticket")
+			}
+			if tc.review {
+				a.pollAutoFocus(now.Add(time.Second))
+				if !a.host.blocked || a.follow.pending {
+					t.Fatal("lost receipt allowed rediscovery")
+				}
+				return
+			}
+			settleAutoUI(t, a, now.Add(2*time.Second), func() bool { return a.tsf == next })
+			if next.edits != 0 || first.edits != 1 || a.host.valid(old) {
+				t.Fatal("rediscovery replayed paste or revived old ticket")
+			}
+			touchKey(t, a, 1, "strip.a")()
+			if fmt.Sprint(next.texts) != "[a]" {
+				t.Fatal("fresh input failed after rediscovery")
+			}
+		})
+	}
+}
+
 // Independent snapshots of the reviewed Yime-Touch-Preview.html boards array.
 // Compare every rectangle, KLE legend, character-key flag and homing mark.
 func TestFourReviewedBoards(t *testing.T) {
