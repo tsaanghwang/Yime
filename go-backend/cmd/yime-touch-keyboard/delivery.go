@@ -17,6 +17,11 @@ type hostEditNotSent struct{ error }
 // The next verified target can receive a new action without reviewing a no-op.
 type hostActionSettled struct{ error }
 
+func (s hostActionSettled) delivered() bool {
+	var action *tsffrontend.ActionSettledError
+	return errors.As(s.error, &action) && action.Delivered
+}
+
 // A delivery epoch is established by an explicit bind or a verified TIP
 // discovery, never inferred from an UP or an edit response.
 type hostTarget struct {
@@ -38,6 +43,8 @@ type deliveryGate struct {
 	current                 func() hostTarget
 	send                    func(hostTarget, tk.Output) error
 	last                    string
+
+	verifiedHostKeys bool // Only the installed TIP returns host-key receipts.
 }
 
 // Diagnostics pin their target provider for the entire run, including recovery
@@ -89,7 +96,14 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 	}
 	// Consume before calling the OS. A failed/partial/unknown send is never replayed.
 	g.seen[id] = true
-	if err := g.send(t.target, o); err != nil {
+	err := g.send(t.target, o)
+	focusChanged := err == nil && !g.valid(t)
+	// A local focus change after delivery ends the session just like a
+	// generation change in the receipt. It says nothing about document edits.
+	if focusChanged && !g.blocked && g.verifiedHostKeys && o.Text == "" && tsffrontend.HostKey(o.Key) {
+		err = hostActionSettled{&tsffrontend.ActionSettledError{Delivered: true, Reason: "identity-changed"}}
+	}
+	if err != nil {
 		if o.Text == "" && tsffrontend.ConfirmedNoOp(o.Key, err) {
 			g.noteOutcome(o, "明确未执行")
 			if !g.valid(t) {
@@ -109,8 +123,7 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 		}
 		var settled hostActionSettled
 		if errors.As(err, &settled) {
-			var action *tsffrontend.ActionSettledError
-			if errors.As(settled.error, &action) && action.Delivered {
+			if settled.delivered() {
 				g.noteOutcome(o, "已交付；重新连接")
 			} else {
 				g.noteOutcome(o, "明确未执行；重新连接")
@@ -124,7 +137,7 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 		g.last = "发送失败或结果不明；核对目标文本后重新绑定，不自动补发"
 		return fmt.Errorf("%s: %w", g.last, err)
 	}
-	if !g.valid(t) {
+	if focusChanged {
 		g.noteOutcome(o, "待核对")
 		g.blocked = true
 		g.reviewTarget = t.target

@@ -288,6 +288,32 @@ func TestWholeBoardKnownNoOpAfterFocusChange(t *testing.T) {
 		})
 	}
 }
+func TestDeliveryFocusChangeRequiresVerifiedHostKey(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		verified bool
+		output   tk.Output
+	}{
+		{"portable", false, tk.Output{Key: "CtrlV"}},
+		{"text", true, tk.Output{Text: "x"}},
+		{"edit", true, tk.Output{Key: "Enter"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			origin := hostTarget{1, 2, 3, 4}
+			current := origin
+			g := deliveryGate{verifiedHostKeys: tc.verified, current: func() hostTarget { return current }}
+			g.send = func(hostTarget, tk.Output) error { current.Focus++; return nil }
+			if err := g.bindAutomatic(origin); err != nil {
+				t.Fatal(err)
+			}
+			if g.deliver(g.ticket(), "one", tc.output) == nil || !g.blocked || g.reviewTarget != origin ||
+				g.unknownCounts[actionLabel(tc.output)] != 1 || g.bindAutomatic(current) == nil {
+				t.Fatal("unverified delivery bypassed review")
+			}
+		})
+	}
+}
+
 func TestOutcomeSummaryNeverRecordsText(t *testing.T) {
 	g := &deliveryGate{}
 	g.noteOutcome(tk.Output{Text: "private sample"}, "待核对")

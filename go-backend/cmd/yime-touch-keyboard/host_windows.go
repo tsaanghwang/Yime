@@ -59,6 +59,7 @@ func (a *ui) initHost() {
 	a.host = &deliveryGate{current: func() hostTarget { return currentHostTarget(a.h) }}
 	if a.o.InstalledTSF {
 		a.host.send = a.sendInstalledEdit
+		a.host.verifiedHostKeys = true
 		trace := a.edits.trace
 		a.follow = newFocusFollower(func(t hostTarget) (frontendSession, error) {
 			client, err := tsffrontend.DialWithTrace(t.Process, t.Thread, uint64(t.Window), uint64(t.Focus), trace)
@@ -147,11 +148,12 @@ func (a *ui) hostSink(ticket deliveryTicket, generation uint64) {
 		}
 		a.traceUI("submit")
 		err := a.host.deliver(ticket, id, o)
+		var settled hostActionSettled
 		if err == nil {
 			a.traceUI("confirmed")
 		} else if a.host.blocked {
 			a.traceUI("review")
-		} else {
+		} else if !errors.As(err, &settled) || !settled.delivered() {
 			a.traceUI("not-sent")
 		}
 		return err
