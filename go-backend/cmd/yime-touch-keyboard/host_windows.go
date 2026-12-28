@@ -192,11 +192,12 @@ func (a *ui) hostSink(ticket deliveryTicket, generation uint64) {
 		}
 		a.traceUI("submit")
 		err := a.host.deliver(ticket, id, o)
+		var settled hostActionSettled
 		if err == nil {
 			a.traceUI("confirmed")
 		} else if a.host.blocked {
 			a.traceUI("review")
-		} else {
+		} else if !errors.As(err, &settled) || !errors.Is(settled.error, errDoneFocusChanged) {
 			a.traceUI("not-sent")
 		}
 		return err

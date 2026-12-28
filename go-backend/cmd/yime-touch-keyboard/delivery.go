@@ -17,6 +17,8 @@ type hostEditNotSent struct{ error }
 // The next verified target can receive a new action without reviewing a no-op.
 type hostActionSettled struct{ error }
 
+var errDoneFocusChanged = errors.New("本次操作已确认；输入目标已变化，等待重新连接")
+
 // A delivery epoch is established by an explicit bind or a verified TIP
 // discovery, never inferred from an UP or an edit response.
 type hostTarget struct {
@@ -243,7 +245,7 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 	if !g.blocked && g.store != nil {
 		// A local transport refusal may leave an unused reservation.
 		// Keep that path ACK-only, even if no body was sent.
-		if err != nil && err != tsffrontend.ErrNotExecuted {
+		if err != nil && err != tsffrontend.ErrNotExecuted && err != errDoneFocusChanged {
 			g.dropWitness()
 		}
 		if saveErr := g.recordSettlement(t.target); saveErr != nil {
@@ -255,8 +257,27 @@ func (g *deliveryGate) deliver(t deliveryTicket, id string, o tk.Output) error {
 		g.recoveryID = ""
 		if ackErr := g.finishRelease(t.target, g.release); ackErr != nil {
 			g.invalidate(ackErr.Error())
+			if err == errDoneFocusChanged {
+				return hostActionSettled{errors.Join(err, ackErr)}
+			}
 			return hostActionSettled{ackErr}
 		}
+		if err == errDoneFocusChanged {
+			return hostActionSettled{err}
+		}
+	}
+	return err
+}
+
+func (g *deliveryGate) heldResult(t deliveryTicket, key string, err error) error {
+	if (err == nil || tsffrontend.ConfirmedNoOp(key, err)) && !g.valid(t) {
+		// Preserve a matched HeldReserved completion for dispatch. Retire
+		// the contact's ticket even if focus immediately returns.
+		if err == nil && g.reserve != nil {
+			g.invalidate(errDoneFocusChanged.Error())
+			return nil
+		}
+		return &tsffrontend.KeySettledError{Delivered: err == nil, Reason: "identity-changed"}
 	}
 	return err
 }
@@ -297,6 +318,14 @@ func (g *deliveryGate) dispatch(t deliveryTicket, o tk.Output) error {
 		return fmt.Errorf("%s: %w", g.last, err)
 	}
 	if !g.valid(t) {
+		// On the reserved route only a matching immediate done32r2 returns
+		// nil. Revoke the old ticket but keep the original release obligation.
+		if g.store != nil && g.reserve != nil && g.recoveryID != "" && g.origin != ([32]byte{}) &&
+			!g.blocked && g.pending == nil && !g.legacyPending && o.Text == "" && tsffrontend.HostKey(o.Key) {
+			g.noteOutcome(o, "已确认；重新连接")
+			g.invalidate(errDoneFocusChanged.Error())
+			return errDoneFocusChanged
+		}
 		g.noteOutcome(o, "待核对")
 		// A matched TSF applied reply settles a text mutation even if focus
 		// changed during return. Key handoff cannot prove the host queue drained.

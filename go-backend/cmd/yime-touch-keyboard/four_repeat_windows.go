@@ -241,10 +241,7 @@ func (a *ui) sendHeldKey(h *fourHold, key string, extend bool) error {
 	for {
 		select {
 		case err := <-result:
-			if (err == nil || tsffrontend.ConfirmedNoOp(key, err)) && !a.host.valid(h.g.delivery) {
-				return &tsffrontend.KeySettledError{Delivered: err == nil, Reason: "identity-changed"}
-			}
-			return err
+			return a.host.heldResult(h.g.delivery, key, err)
 		case <-pump.C:
 			if !pumpHostMessages() || !a.holdCurrent(h) {
 				a.stopHold()
