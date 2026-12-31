@@ -637,11 +637,18 @@ struct DispatcherFixture {
         expect("bound32r2",true,1);activation=endpoint->memoryResponse.at("activationId").get<std::string>();
         boundGeneration=endpoint->memoryResponse.at("generation").get<uint64_t>();
     }
-    void expect(const char* outcome,bool ok,uint64_t expectedSequence,const char* reason=nullptr) {
+    void expect(const char* outcome,bool ok,uint64_t expectedSequence,const char* reason=nullptr, int caller=__builtin_LINE()) {
         const auto& r=endpoint->memoryResponse;
-        check(r.is_object() && r.size()==(reason?8:7),"exact v2 response shape");
-        check(r.at("version")==2 && r.at("sequence")==expectedSequence && r.at("ok")==ok &&
-            r.at("outcome")==outcome && r.at("retryAllowed")==false,"v2 response contract");
+        if (!r.is_object() || r.size()!=(reason?8:7)) {
+            std::cerr<<"v2 shape at "<<caller<<" expected "<<outcome<<" got "<<r.dump()<<std::endl;
+            throw std::runtime_error("exact v2 response shape");
+        }
+        if (!(r.at("version")==2 && r.at("sequence")==expectedSequence && r.at("ok")==ok &&
+            r.at("outcome")==outcome && r.at("retryAllowed")==false)) {
+            std::cerr<<"v2 expectation at "<<caller<<" seq="<<expectedSequence<<" ok="<<ok
+                     <<" outcome="<<outcome<<" got "<<r.dump()<<std::endl;
+            throw std::runtime_error("v2 response contract");
+        }
         check(r.at("activationId")=="memory-activation" && r.at("generation").is_number_unsigned() &&
             r.at("generation").get<uint64_t>()>0,"response activation and generation");
         check(reason?r.at("reason")==reason:!r.contains("reason"),"response fixed reason");
@@ -956,7 +963,14 @@ void dispatcherDeleteFailuresStayUnknown() {
         check(f.m.writeCalls==1 && f.endpoint->memoryResponse==receipt,"waiting after unknown cannot replay deletion");
         // Simulate the dispatcher's transport-close path, then try the old bound
         // identity. Only a fresh bind may authorize a new user action.
-        f.endpoint->listen();f.sequence=0;f.backspace();f.expect("failed",false,1,"stale-generation");
+        const auto staleGeneration=f.boundGeneration;
+        f.endpoint->listen();f.sequence=0;f.backspace();f.expect("unsupported",false,1);
+        check(f.endpoint->closeAfterWrite && !f.context.pending && f.m.writeCalls==1,
+            "first frame must bind before any edit");
+        f.endpoint->listen();f.sequence=0;f.bind();
+        check(f.boundGeneration!=staleGeneration,"reconnect advances generation");
+        f.boundGeneration=staleGeneration;
+        f.backspace();f.expect("failed",false,2,"stale-generation");
         check(!f.context.pending && f.m.writeCalls==1,"old identity cannot replay an uncertain deletion after reconnect");
     }
 }
@@ -1622,6 +1636,9 @@ void protectedRanges32() {
     check(f.m.first==2 && f.m.last==2 && f.m.writeCalls==5,"caret only");
     f.rangeEdit("ArrowLeft",true);
     check(f.m.first==1 && f.m.last==2 && f.m.active==TF_AE_START,"backward selection");
+    // The no-geometry navigation case ends here. A follow-up proof for
+    // clipboard failure requires the same active view from reservation on.
+    f.context.testView=&f.manager.document.view;
     memoryClipboard32.failAfterEmpty=true;
     f.rangeEdit("CopyText",false,nullptr);
     check(memoryClipboard32.writes==2 && f.m.writeCalls==5,"clipboard partial, no new write");
