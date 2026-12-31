@@ -1,5 +1,11 @@
 # Agent Constraints
 
+## 产品开发优先
+
+- 处理缺陷时直接复现、修改源码、运行回归并核实结果。复用现有测试与记录，普通修复无需另写方案、交接或发起多轮复审。
+- 历史方案、复审和 HOLD 只作追溯，不能扩展为其他任务的前置条件。原任务明确的暂停、正式构建隔离、安装和系统操作授权仍有效。受阻时继续独立的代码与测试工作。
+- 区分离线测试、真实宿主正文与光标回读、触摸实测。未执行或失败的项目不得报通过。保留原始证据、有效修复、用户数据和未提交工作。
+
 ## General Windows touch input (YimeCore, CN55 architecture decision)
 
 - Follow [the touch input architecture constraints](docs/project/TOUCH_INPUT_ARCHITECTURE.zh-CN.md). Installed touch input must follow the active Windows TSF document and context automatically across applications and within the same HWND. Never require per-app or per-control routing, editor extensions, accessibility scripts, fixed documents or sample-text allowlists for ordinary input. Keep the VS Code bridge isolated as a diagnostic fixture. Its earlier proposed production integration is superseded.
