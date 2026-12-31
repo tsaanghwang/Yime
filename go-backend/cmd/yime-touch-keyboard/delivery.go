@@ -319,9 +319,11 @@ func (g *deliveryGate) dispatch(t deliveryTicket, o tk.Output) error {
 	}
 	if !g.valid(t) {
 		// On the reserved route only a matching immediate done32r2 returns
-		// nil. Revoke the old ticket but keep the original release obligation.
+		// nil for any protected edit, including text and Enter. HostKey
+		// describes legacy key handoff, not the scope of this receipt.
+		// Revoke the old ticket but keep the original release obligation.
 		if g.store != nil && g.reserve != nil && g.recoveryID != "" && g.origin != ([32]byte{}) &&
-			!g.blocked && g.pending == nil && !g.legacyPending && o.Text == "" && tsffrontend.HostKey(o.Key) {
+			!g.blocked && g.pending == nil && !g.legacyPending {
 			g.noteOutcome(o, "已确认；重新连接")
 			g.invalidate(errDoneFocusChanged.Error())
 			return errDoneFocusChanged

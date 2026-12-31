@@ -50,8 +50,8 @@ func (f *focusReceiptFixture) settle() error {
 func (f *focusReceiptFixture) Close() error { return nil }
 func (f *focusReceiptFixture) Exchange(b []byte) ([]byte, error) {
 	var q struct {
-		Operation, RecoveryID, Key string
-		Sequence                   uint64
+		Operation, RecoveryID, Key, Text string
+		Sequence                         uint64
 	}
 	if err := json.Unmarshal(b, &q); err != nil {
 		return nil, err
@@ -64,17 +64,23 @@ func (f *focusReceiptFixture) Exchange(b []byte) ([]byte, error) {
 		r.Outcome = "reserved32r2-" + focusReceiptID
 	case "edit32r2":
 		f.edits++
-		want := "PasteText"
+		want, text := "PasteText", ""
+		switch f.mode {
+		case "text", "text-lost":
+			want, text = "", "音元"
+		case "enter":
+			want = "Enter"
+		}
 		if f.mode == "held" {
 			want = "Backspace"
 		}
-		if f.state != "P" || q.Key != want || q.RecoveryID != focusReceiptID || f.edits != 1 {
+		if f.state != "P" || q.Key != want || q.Text != text || q.RecoveryID != focusReceiptID || f.edits != 1 {
 			f.t.Fatal("wrong edit or replay")
 		}
 		f.current.Focus++
 		r.Outcome = "done32r2-" + focusReceiptID
 		switch f.mode {
-		case "lost":
+		case "lost", "text-lost":
 			return nil, errors.New("missing reply")
 		case "wrong-id":
 			r.Outcome = "done32r2-1123456789abcdef0123456789abcdef"
@@ -98,7 +104,7 @@ func (f *focusReceiptFixture) Exchange(b []byte) ([]byte, error) {
 }
 
 func TestR2ReceiptThenFocusChange(t *testing.T) {
-	for _, mode := range []string{"done", "held", "none", "closed", "busy", "lost", "wrong-id", "generation", "legacy", "save-failure"} {
+	for _, mode := range []string{"done", "text", "text-lost", "enter", "held", "none", "closed", "busy", "lost", "wrong-id", "generation", "legacy", "save-failure"} {
 		t.Run(mode, func(t *testing.T) {
 			f := &focusReceiptFixture{t: t, mode: mode, origin: hostTarget{11, 12, 13, 14}}
 			f.current = f.origin
@@ -119,7 +125,11 @@ func TestR2ReceiptThenFocusChange(t *testing.T) {
 			}
 			old := g.ticket()
 			output := tk.Output{Key: "CtrlV"}
-			if mode == "held" {
+			if mode == "text" || mode == "text-lost" {
+				output = tk.Output{Text: "音元"}
+			} else if mode == "enter" {
+				output.Key = "Enter"
+			} else if mode == "held" {
 				output.Key = "Backspace"
 				g.send = func(_ hostTarget, o tk.Output) error {
 					result := c.HeldReserved(g.recoveryID, o.Key, false, 11, 2, 3, 1)
@@ -130,13 +140,17 @@ func TestR2ReceiptThenFocusChange(t *testing.T) {
 			if err == nil || f.edits != 1 || f.releases != 0 {
 				t.Fatal("must revoke without releasing to new focus", err)
 			}
-			if mode != "done" && mode != "held" && mode != "none" {
+			if mode != "done" && mode != "text" && mode != "enter" && mode != "held" && mode != "none" {
 				if !g.blocked || g.pending == nil || g.reviewTarget != f.origin || g.recoveryID != focusReceiptID ||
 					f.state != "P" || g.bindAutomatic(f.current) == nil || g.acknowledge(g.pending) ||
 					g.pending.running != (mode == "busy") {
 					t.Fatal("lost review protection")
 				}
-				if mode != "save-failure" && g.unknownCounts["Ctrl+V"] != 3 {
+				if mode == "text-lost" {
+					if g.unknownCounts["文字/候选"] != 1 {
+						t.Fatal("missing text reply must require review")
+					}
+				} else if mode != "save-failure" && g.unknownCounts["Ctrl+V"] != 3 {
 					t.Fatal("unknown count")
 				}
 				return
