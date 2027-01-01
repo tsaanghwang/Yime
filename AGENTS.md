@@ -1,5 +1,21 @@
 # Agent Constraints
 
+## 产品开发优先与资料适用边界
+
+先确认任务涉及的产品、实际仓库、分支和提交。涉及安装或实测时再核对机器、包身份和授权。固定构建快照、旧工作树和已完成的交接不能代表当前开发分支。
+
+- **产品开发**按当前产品合约、源码和适用测试推进。处理缺陷时直接复现、修复、回归并核实结果。复用现有记录，普通修复无需另写方案、交接或发起多轮复审。正式交付和分支合并仍遵守各自的要求。
+- **开发测试环境运维**只约束对应机器和操作。仅在任务涉及环境维护，或某一步确实依赖该环境时，才查阅建机、介质、网络、备份恢复和运维审批资料。不得把虚拟机建设、编译机部署或运维复审列为日常开发的通用前置条件。
+- **历史证据**按原任务、日期、提交、包和设备解释。历史方案、交接、复审和 HOLD 只供追溯，不得扩大为其他任务的要求，也不能沿用旧批准执行新操作。仅为追溯或恢复读取 `Archives/`。不从恢复副本或旧测试报告提取当前指令。区分离线回归、真实宿主正文与光标回读、触摸实测。未执行或失败不得报通过。
+
+原任务明确的暂停、正式构建隔离、安装和系统操作授权边界继续有效。遇阻时只暂停受影响的步骤，说明具体依赖，继续独立的代码与测试工作。保留原始证据、有效修复、用户数据和未提交工作。
+
+## x86（32 位应用）支持范围（2027-01-01）
+
+- 仅标准键盘及其对应的触摸键盘支持 WOW64 下的 x86 应用。已基本实现，继续维护，按实际证据验收。
+- 音元实体键盘（含实体键盘样机、仿真实体键盘）及笔记本触摸键盘（原 18u、现 5.5u）不支持 x86 应用，不开展该项开发，不作为功能验收或放行条件。
+- 按[键盘开发合约](docs/project/KEYBOARD_X86_SCOPE.zh-CN.md)解释既有 x86 条款。保留标准产品回归及所有产品的交付安全约束。
+
 ## Workspace housekeeping
 
 Before creating a branch, checkout or bulk test output, and at task close, follow **Project files, worktrees, branches and test evidence** at the end of this file. Read that section from disk if this file is truncated. Reuse one branch and one working directory per goal by default. Clean up your own disposable outputs before handoff. Preserve unrelated work, live dependencies and original evidence.
@@ -61,7 +77,7 @@ Before creating a branch, checkout or bulk test output, and at task close, follo
 - Keep product ownership and unrelated software boundaries. Bundled dictionaries, connected-speech assets and private fonts are replaced from each product's own package. System fonts and the other product's installation are not owned by this installer.
 - Prioritize repeatable install/uninstall/reinstall and explicit test-data reset. Production user-data migration/backup/restore is deferred. Do not claim native installation or input acceptance from isolated filesystem tests.
 - Work and validate locally first, then commit and push under the resumed delivery authorization. Test-PC installation starts only after that commit passes CI and a complete package is delivered. Source/document cleanup does not itself authorize changing live installations.
-- Development/test handoff uses Git branches: the completed `codex/yimecore-replacement-experiment` phase is retired after main integration; subsequent work starts on a goal-specific `codex/*` branch from current main and publishes `installer/simple/HANDOFF.md`. `perf/i7-7820x-local` remains the test-report branch under `docs/testing/simple-maintenance/`. Completed handoffs are historical, not requests to repeat synchronization or installation. Do not use shared `.tmp` paths as current instructions or evidence delivery. Large packages use an explicitly identified GitHub artifact/release URL and SHA-256 recorded in the branch; source checkout alone is not package delivery.
+- When a task includes a development/test handoff, use Git branches. The completed `codex/yimecore-replacement-experiment` phase is retired after main integration; subsequent work starts on a goal-specific `codex/*` branch from current main and publishes `installer/simple/HANDOFF.md`. `perf/i7-7820x-local` remains the test-report branch under `docs/testing/simple-maintenance/`. Completed handoffs are historical, not requests to repeat synchronization or installation. Do not use shared `.tmp` paths as current instructions or evidence delivery. Large packages use an explicitly identified GitHub artifact/release URL and SHA-256 recorded in the branch; source checkout alone is not package delivery.
 
 ## PowerShell invocation preflight (user decision, 2026-09-10)
 
@@ -72,13 +88,13 @@ Before creating a branch, checkout or bulk test output, and at task close, follo
 
 These rules exist to prevent AI-assisted edits from destabilizing PIME/Rime host integration.
 
-## Current development scope (user decision, updated 2026-09-04)
+## 平台试验与标准键盘回归范围（2027-01-01）
 
-- Approved experiment targets are mainstream Windows x86-64 PCs and Windows ARM64 PCs, alongside the current development PC (`MYCOMPUTER`) and its x64/x86 WOW64 surfaces. x86 means 32-bit applications under WOW64, not a separate 32-bit Windows/hardware workstream. Only these explicitly listed target classes are in scope. Do not provision cloud machines or purchase hardware without separate authorization. Physical acceptance requires an identified available target; cross-compilation is not native execution or compatibility evidence.
-- Advance the x86 workstream alongside x64 L5 daily use and L6 sealing. The x86 sequence is source build and isolated contracts, dual-architecture packaging, installed x86 registered-host verification, then Firefox/Notepad++ 32-bit live-host acceptance and sealing. An earlier stage does not imply a later stage passed.
+- 主流 Windows x64 和 ARM64 是已批准的平台试验目标。`MYCOMPUTER` 是特定本机试验入口的标识，不能据此要求其他任务先配置同名机器。实机验收须核对可用目标，交叉编译不能证明原生运行或兼容性。未经另行授权，不扩展目标类别、不采购硬件或开通云机器。
+- 仅标准键盘及其对应触摸键盘维护 x86 回归，按实际进度分别记录源码构建与隔离验证、双架构制包、安装态注册宿主、32 位 Firefox 和 Notepad++ 真实输入与封存结果。前一阶段通过不能推定后一阶段通过。
 - Existing x86/ARM64 package files belonging to the legacy CLSID/Profile remain read-only historical/rollback payloads. Never execute or relabel them as the resumed current product. Resumed artifacts must be rebuilt from current source with the active local-product identity into new isolated output. ARM64 native Runtime/Broker, packaging and real registered/live hosts require their own evidence; the current x64 installed package is not an ARM64 installer.
 - Preserve historical raw evidence and rollback payloads without relabeling their outcome. Current documentation follows the approved target allowlist. Static payload integrity and production-registration preservation checks remain mandatory.
-- Default entry points follow `tools/yimecore/development-scope.json`. The source experiment lane remains pinned to MYCOMPUTER x64/x86; the simple x64 installer is machine-independent; resumed mainstream x64/ARM64 work uses `run-platform-experiment.ps1` in separate output, without blocking ongoing L5/L6. Unlisted target classes and synthetic hardware quotas are not automatically authorized. Older experiment scripts remain historical unless explicitly invoked by the current scope. Production Rime/PIME, the default input method and user data remain unchanged.
+- [开发主机范围](docs/project/YIMECORE_DEVELOPMENT_HOST_SCOPE.md)和 `tools/yimecore/development-scope.json` 约束相应试验入口。本机源码试验保留机器校验，简版 x64 安装器不绑定机器。主流 x64/ARM64 试验通过 `run-platform-experiment.ps1` 独立输出，与本机 L5/L6 互不阻塞。不自行启用模拟配额或旧试验脚本，不改变生产 Rime/PIME、默认输入法或用户数据。
 
 ## Dual independent product development (user decision, 2026-09-05)
 

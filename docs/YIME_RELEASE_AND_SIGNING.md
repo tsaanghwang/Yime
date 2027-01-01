@@ -17,7 +17,7 @@
 
 Rime/PIME 从根目录 `Build.ps1` 构建并制包；YimeCore 先用 `tools/yimecore/build-local-product.ps1` 构建独立载荷，再交给 `installer/simple/Build-Package.ps1`。仓库内 PowerShell 均通过 `tools/powershell/run_checked.py` 执行。包清单是各产品的 `product-package.json`，不能继续使用已退役的 NSIS 清单或事务收据。
 
-每套包应包含自己的运行程序、所需依赖、字典、语流资产、私有字体和 x64/x86 注册组件。不得从另一套已安装产品取文件。安装根分别为 `C:\Program Files\YimeCore` 和 `C:\Program Files\Yime Rime-PIME`。
+每套包应包含自己的运行程序、所需依赖、字典、语流资产、私有字体和目标架构所需的注册组件。按[键盘开发合约](project/KEYBOARD_X86_SCOPE.zh-CN.md)，仅标准键盘及其对应触摸键盘要求 x86 应用支持。不得从另一套已安装产品取文件。安装根分别为 `C:\Program Files\YimeCore` 和 `C:\Program Files\Yime Rime-PIME`。
 
 ## 分支交付
 
