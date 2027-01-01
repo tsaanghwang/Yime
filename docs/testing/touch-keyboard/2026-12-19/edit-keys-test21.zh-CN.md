@@ -92,11 +92,11 @@ test.20 完整包：`.generated\host56-2e4b4727\output\YimeCore-18u-0.1.0-18u-te
 ## 8. test.21 本地制包回执
 
 - 本地提交 `150b11c7afb383aa5233d212a39819845ce30b28`，分支 `codex/touch-tray-20261217`，未推送。构建来自该提交的干净分离工作树，不含本节的事后记录。
-- ZIP `.worktrees\test21-pack\.generated\test21\package\YimeCore-18u-0.1.0-18u-test.21-windows-amd64.zip`，192,994,100 字节。
+- ZIP `YimeCore-18u-0.1.0-18u-test.21-windows-amd64.zip`，192,994,100 字节。
 - SHA-256 `3850b0f47bf5696a26cf978c4df356841b0606a5cb1e7f6c42ab65942846f4f3`。
 - 原生构建、内存编辑测试、两个 Go 包测试、Go 构建、四盘前端构建、签名状态记录、制包七步均通过。六个二进制文件均为 `NotSigned`。该流程未运行完整 CTest 或另行复测第 4 节的符号链接用例。
 - ZIP 内 51 个文件逐项核对通过，含 44 个载荷文件。配套输入法 DLL 与 test.20 不同，四套盘面及长按气泡 JSON 与 test.20 逐字节相同。第 7 节的回退包摘要已复核。
-- 同一构建目录的 `package\package-receipt.json` 与 `evidence\scope.json` 保存回执和执行范围。制包未安装、未注册、未运行产品，未改变默认输入法。升级与回退说明保存在主工作树 `.generated\key21\INSTALL-ROLLBACK.zh-CN.md`。
+- `package-receipt.json` 与 `scope.json` 保存回执和执行范围。制包未安装、未注册、未运行产品，未改变默认输入法。升级和回退另有当轮记录。
 
 ## 9. 2026-12-20 本机升级核验
 
