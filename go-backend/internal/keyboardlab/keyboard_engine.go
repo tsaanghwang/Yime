@@ -128,9 +128,11 @@ func (e *keyboardEngine) Apply(event engineapi.Event) (engineapi.Result, error) 
 	if isCodingSymbol(result.State.RawInput) {
 		return e.literalPage(0)
 	}
-	// Complete composed sentences live outside the dictionary rows.
-	if c := e.baseState.Sentence; c != nil && c.Exact && len(c.Segments) > 1 &&
-		c.Code == e.baseState.RawInput && len(e.baseState.Candidates) == 0 && e.baseState.ActiveSegment == nil {
+	// Like the physical keyboard, keep the engine’s sentence prediction
+	// selectable while the final syllable is incomplete. Existing rows win.
+	if c := e.baseState.Sentence; c != nil && e.baseState.RawInput != "" &&
+		strings.HasPrefix(c.Code, e.baseState.RawInput) &&
+		len(e.baseState.Candidates) == 0 && e.baseState.ActiveSegment == nil {
 		row := *c
 		row.ID = sentenceRowID(c.ID)
 		e.state.Candidates = []engineapi.Candidate{row}

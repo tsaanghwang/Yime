@@ -255,6 +255,10 @@ func TestFourGridDictionary(t *testing.T) {
 		p.editor = previewEditor{}
 		for _, key := range "nihauwuoheNhau" {
 			previewAction(t, p, "input", string(key), "")
+			state := p.snapshot.State
+			if len(state.Candidates) == 0 || len(p.editor.text) != 0 {
+				t.Fatalf("missing prefix candidate or early commit at %q", state.RawInput)
+			}
 		}
 		const want = "你好我很好"
 		state := p.snapshot.State

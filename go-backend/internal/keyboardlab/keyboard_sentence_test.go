@@ -37,11 +37,17 @@ func TestKeyboardSentenceSelection(t *testing.T) {
 		t.Fatal("grid", page, err)
 	}
 	s = apply("backspace", "", "", 200)
-	if s.Commit != "" || s.State.RawInput != "nihauwuoheNha" || len(s.State.Candidates) > 0 {
+	if s.Commit != "" || s.State.RawInput != "nihauwuoheNha" || len(s.State.Candidates) != 1 || s.State.Candidates[0].Exact || s.State.Candidates[0].Text != want {
 		t.Fatal("incomplete", s)
 	}
 	apply("select", "", id, 400)
+	prefix := s.State.Candidates[0].ID
+	page, err = a.service.CandidatePage(s.SessionID, s.Revision, 0)
+	if err != nil || len(page.Candidates) != 1 || page.Candidates[0].ID != prefix {
+		t.Fatal("incomplete grid", page, err)
+	}
 	typeCode("u")
+	apply("select", "", prefix, 400)
 	s = apply("select", "", s.State.Candidates[0].ID, 200)
 	if s.Commit != want || s.State.RawInput != "" {
 		t.Fatal(s)
@@ -51,7 +57,13 @@ func TestKeyboardSentenceSelection(t *testing.T) {
 	if len(s.State.Candidates) != 1 || s.State.Candidates[0].Text != "你好" {
 		t.Fatal("dictionary candidate changed")
 	}
+	typeCode("wuoheNha")
+	s = apply("select", "", s.State.Candidates[0].ID, 200)
+	if s.Commit != want || s.State.RawInput != "" {
+		t.Fatal("prefix selection", s)
+	}
 }
+
 func TestKeyboardSentenceLongID(t *testing.T) {
 	a := testLab(t)
 	defer a.service.Close()
