@@ -78,9 +78,9 @@
 - 确保使用最新版本的 Yime 安装包
 - 检查被阻止 EXE 的“属性 → 详细信息”和“数字签名”；正式发布物应同时有稳定版本信息和可信签名
 - 在“事件查看器 → Microsoft → Windows → CodeIntegrity → Operational”中确认事件 3033/3077/3118 指向的具体文件
-- 区分开发包与发行包：`YIME-unsigned-test-installer-{sha}` 只供开发测试，不能据此判断正式签名链是否有效
+- 正式发布前持续使用[开发自签名](YIME_RELEASE_AND_SIGNING.md)。即使 Authenticode 显示 `Valid`，仍须核对 3077 事件中的文件路径、SHA-256 Flat Hash 和策略名称。开发机上的 `75d700d5-devsigned` 包曾有 5 个 EXE 被 SAC 阻止，TSF DLL 可单独加载，真实宿主输入未验证。
 - 如果没有 CodeIntegrity 阻止事件，再检查安装日志、管理员提权、文件锁和杀毒软件隔离，不要把所有安装退出都归因于证书
-- 不建议为绕过单个工具而关闭 Smart App Control；开发构建应保持可复现，发布构建应配置 Trusted Signing 或受信任 CA 证书
+- 已确认拦截时，记录受影响的测试，在已授权且可运行的隔离环境继续。没有可用宿主时继续源码修复和可执行的回归，不反复重签、等待正式证书或关闭 SAC。
 
 ## 安装器尝试写入盘符根目录
 

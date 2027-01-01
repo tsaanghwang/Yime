@@ -4,9 +4,7 @@ Branch: `codex/ascii-physical-layout-experiment`. Affected scope: isolated
 keyboard lab and its offline generated projection/data. The original-layout
 reconciliation is separate in PR #67.
 
-The lab runs at <http://127.0.0.1:8766/> on this development PC. For a new
-session use the generation/start commands in [README](README.md); source
-checkout alone does not deliver the large experimental dictionaries.
+See the [lab README](README.md) for generation and startup. The experimental dictionaries are separate from the source checkout.
 
 Layout: CN/EN134 with identical 24.75 × 7.25u geometry, retained English view
 preference, lowercase/uppercase EN layers, 23 disabled EN blanks, fixed colors,

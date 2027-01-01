@@ -104,6 +104,8 @@ if exist cmd\my-tool\rsrc_mytool_windows_amd64.syso del cmd\my-tool\rsrc_mytool_
 - `--manifest gui`：生成 GUI 应用 manifest（非 CLI）
 - `go-winres` 生成的 `.syso` 文件放在 `cmd/<tool>/` 目录下，编译后立即清理；资源生成失败必须中止构建，不得降级为缺少 VERSIONINFO 的发布文件
 
+整个开发期沿用[开发专用自签名证书](YIME_RELEASE_AND_SIGNING.md)，不依赖正式签名配置。
+
 发布构建必须使用受信任提供商签发的 RSA 代码签名证书。设置 `YIME_SIGN_CERT_SHA1` 后，`build.bat` 会用 `signtool.exe` 对全部 Go 可执行文件签名；可通过 `YIME_SIGNTOOL_EXE` 和 `YIME_TIMESTAMP_URL` 指定工具及时间戳服务。VERSIONINFO 只能提供文件身份信息，不能替代 Smart App Control 所要求的可信签名。
 
 ### 5. 添加测试
