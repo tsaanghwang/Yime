@@ -4,13 +4,7 @@
 
 **状态：两次安装尝试暴露的预清理与冷启动健康检查缺陷均已修复；最新修复包已成功安装，x64/x86 已注册宿主测试通过；重启并重新登录后自动启动正常，用户已确认仍可实际输入。**
 
-最终安装包目录：
-
-`C:\dev\Yime-localtest\.tmp\yimecore-platform-experiments\mx64-package-20260910-150412-f3a06643\package`
-
-完整构建与测试证据：
-
-`C:\dev\Yime-localtest\.tmp\yimecore-platform-experiments\mx64-package-20260910-150412-f3a06643`
+当轮构建与测试证据标识为 `mx64-package-20260910-150412-f3a06643`，最终安装包位于该批次的 `package` 子目录。
 
 原始构包指令只授权构建、不授权安装；构包完成后，用户另行明确授权在本机安装试用。用户第一次手动安装时，预清理因“产品本来完全未注册”仍强制执行 TSF 反注册而中止；修复后，预清理会先查询 x64/x86 精确产品身份。第二次手动安装已越过该阶段并完成暂存，但在这台较旧机器冷加载三个大索引期间，单次启动健康探测过早超时，事务按设计回退。最新修复仅对真实 `TimeoutException` 在既有总时限内重试；进程身份、父子关系、文件哈希、健康管道归属、协议或随机数回应异常仍立即失败。第三次安装于 2026-09-10 15:17 成功完成。没有修改默认输入法，也没有读取、迁移或修改 Rime/PIME 用户设置及学习数据。
 
@@ -44,7 +38,7 @@
 - 系统：Microsoft Windows 11 家庭版，版本 `10.0.26300.9445`，64 位。
 - CPU：Intel Core i7-7820X @ 3.60 GHz；16 个逻辑处理器。
 - 内存：102,731,558,912 字节（约 95.68 GiB）。
-- 检出：`C:\dev\Yime-localtest`；Git worktree 元数据位于本机 `C:\dev\Yime\.git\worktrees\Yime-localtest`，不是 UNC 共享路径。
+- 构建来源为独立本地检出。
 - 分支：`perf/i7-7820x-local`。
 - 基础提交：`e346a1dad76d58f50652a2dd665c64ec8aeef49e`，已包含要求的 `e346a1dad`。
 - 本次测试机专用源码与初版报告已提交为 `fc2d7db655cff3c957dfadb2095d20e4db471011`。构建发生在提交之前，因此构建证据仍以当时的 `working-tree.patch` 为准，其 SHA-256 为 `7a16753637c3820c68cf7e0912419263839cb18af1b7a4469c491ed8108ae3f1`。
@@ -96,19 +90,13 @@
 
 因此 `local_product_ready=false`、`public_release_ready=false`；当前安装、注册宿主、重启和四宿主行为通过，不等于完整保护/维护矩阵、长期使用或正式发布完成。
 
-## 当前维护入口
+## 当次维护边界
 
-当前版本已经安装，无需再次运行安装入口。后续验证、升级、备份、恢复或卸载仍应从 Explorer 启动的独立普通 Windows PowerShell 执行，不要从 Codex 等打包应用的祖先进程中执行维护。
-
-```powershell
-Set-Location 'C:\Program Files\YimeCore Experimental Trial\yimecore-e6c-e346a1dad76d-133c91fe'
-```
-
-不要绕过同账户、非打包祖先进程等保护，不要手工调用 `regsvr32`，也不要把 YimeCore 设为默认输入法来强行通过验收。
+此处记录 2026-09-10 的安装，不代表当前机器状态。原包维护要求同账户、非打包祖先进程和 Explorer 启动的独立普通 PowerShell 维护上下文。禁止手工调用 `regsvr32` 或改变默认输入法以通过验收。
 
 ## 后续维护与剩余验收
 
-- 保留本报告、整个最终包目录和完整证据目录；后续升级前，应在独立 Explorer PowerShell 中制作并核对 `%USERPROFILE%\YimeCore Recovery Archives` 下的原生恢复归档。
+- 升级前须保留并核对报告、最终包、完整证据与原生恢复归档。
 - 升级事务必须先完整暂存新包；只有新注册与 Runtime 启动成功后才能删除旧根。失败时应由包内事务恢复 COM/Profile、TIP、Runtime 配置、Run、卸载键、用户 TIP 子树及原运行状态。
 - 包清单、运行进程路径以及 x64/x86 registered-host 验证本次均已核对通过；升级后需要重新执行。
 - 真实宿主验收时，通过任务栏输入法按钮手动选择“音元拼音”；分别验证 64 位应用和 32 位 Firefox/Notepad++ 的输入、Shift+1..Shift+9 候选选择、数字继续参与编码、候选翻页、焦点丢失取消和语言栏菜单。

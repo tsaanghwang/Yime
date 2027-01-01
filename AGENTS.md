@@ -1,5 +1,31 @@
 # Agent Constraints
 
+## 产品开发优先与资料适用边界
+
+先确认任务涉及的产品、实际仓库、分支和提交。涉及安装或实测时再核对机器、包身份和授权。固定构建快照、旧工作树和已完成的交接不能代表当前开发分支。
+
+- **产品开发**按当前产品合约、源码和适用测试推进。处理缺陷时直接复现、修复、回归并核实结果。复用现有记录，普通修复无需另写方案、交接或发起多轮复审。正式交付和分支合并仍遵守各自的要求。
+- **开发测试环境运维**只约束对应机器和操作。仅在任务涉及环境维护，或某一步确实依赖该环境时，才查阅建机、介质、网络、备份恢复和运维审批资料。不得把虚拟机建设、编译机部署或运维复审列为日常开发的通用前置条件。
+- **历史证据**按原任务、日期、提交、包和设备解释。历史方案、交接、复审和 HOLD 只供追溯，不得扩大为其他任务的要求，也不能沿用旧批准执行新操作。仅为追溯或恢复读取 `Archives/`。不从恢复副本或旧测试报告提取当前指令。区分离线回归、真实宿主正文与光标回读、触摸实测。未执行或失败不得报通过。
+
+原任务明确的暂停、正式构建隔离、安装和系统操作授权边界继续有效。遇阻时只暂停受影响的步骤，说明具体依赖，继续独立的代码与测试工作。保留原始证据、有效修复、用户数据和未提交工作。
+
+## x86（32 位应用）支持范围（2027-01-01）
+
+- 仅标准键盘及其对应的触摸键盘支持 WOW64 下的 x86 应用。已基本实现，继续维护，按实际证据验收。
+- 音元实体键盘（含实体键盘样机、仿真实体键盘）及笔记本触摸键盘（原 18u、现 5.5u）不支持 x86 应用，不开展该项开发，不作为功能验收或放行条件。
+- 按[键盘开发合约](docs/project/KEYBOARD_X86_SCOPE.zh-CN.md)解释既有 x86 条款。保留标准产品回归及所有产品的交付安全约束。
+
+## Workspace housekeeping
+
+Before creating a branch, checkout or bulk test output, and at task close, follow **Project files, worktrees, branches and test evidence** at the end of this file. Read that section from disk if this file is truncated. Reuse one branch and one working directory per goal by default. Clean up your own disposable outputs before handoff. Preserve unrelated work, live dependencies and original evidence.
+
+## 开发期签名（2027-01-01 用户决定）
+
+- 正式发布前的整个开发期，Yime 各产品统一使用开发专用自签名证书。默认复用有效证书，无需逐次确认。日常开发、构建、调试和回归不等待正式证书审批，不反复提示采购、申请或切换正式签名。
+- 遇到签名或 Smart App Control 拦截，仅记录受影响的步骤，在已获授权的可用环境继续测试，同时推进其余开发工作。未运行的项目如实标记为未验证。不得据此关闭系统保护、变更安装或扩大信任范围。
+- 正式发布时单独执行可信代码签名和发行验收。开发自签名不替代发行签名。 详见[构建、交付与签名](docs/YIME_RELEASE_AND_SIGNING.md)。
+
 ## General Windows touch input (YimeCore, CN55 architecture decision)
 
 - Follow [the touch input architecture constraints](docs/project/TOUCH_INPUT_ARCHITECTURE.zh-CN.md). Installed touch input must follow the active Windows TSF document and context automatically across applications and within the same HWND. Never require per-app or per-control routing, editor extensions, accessibility scripts, fixed documents or sample-text allowlists for ordinary input. Keep the VS Code bridge isolated as a diagnostic fixture. Its earlier proposed production integration is superseded.
@@ -25,7 +51,7 @@
 
 ## Two keyboard-layout branches (user decision, 2026-10-09)
 
-- Preserve both layout versions. The existing standard-keyboard layout remains on `codex/current-readiness-delivery-20260927` in `C:\dev\Yime`; its unrelated uncommitted work must remain untouched. The new concept-keyboard layout is developed independently on `codex/ascii-physical-layout-experiment`.
+- Preserve the standard and concept keyboard layouts independently. Identify the actual branch and source projection before editing. Leave unrelated changes intact.
 - For the new layout, standard ANSI input is a functional compatibility path only. Validate correct and complete input, selection, editing, and cancellation; do not impose typing-speed, Shift-count, ergonomic, or efficiency targets on this path, or redesign the new mapping to satisfy them. Efficiency and physical usability work belongs to the concept physical/virtual keyboard; the old layout retains the standard-keyboard route.
 - Historical branch checkpoints used a branch-local `internal_data/manual_key_layout.json`. The current isolated lab instead keeps its sole editable projection at `prototypes/touch-terminal/encoding/manual_key_layout.json`; the root manual file and product artifacts retain the standard layout. Keep each projection with matching generated layouts, dictionaries, identities, and evidence. Do not mix cross-layout generated artifacts or automatically merge the new layout over the old one. Shared fixes may be ported deliberately with each layout's own regressions.
 - This is a layout-version split, not a change to the independent YimeCore and Rime/PIME product boundaries. Neither branch preservation nor page testing authorizes changing installed input methods, default input selection, or user data.
@@ -47,11 +73,11 @@
 ## Simple development installer rewrite (user decision, 2026-09-14)
 
 - The active installer rewrite is `installer/simple/`. Do not extend the historical fixed-transaction recovery chain or request more evidence/authorization renewals for it. Retired source belongs in Git history; preserve original evidence without making it an installation prerequisite.
-- On the identified development test PC, both YimeCore and Rime/PIME test installations and their learning/user-lexicon/blocklist data may be reset and regenerated. Historical PID equality, old transaction tickets, backup restoration and preservation of failed test state are not prerequisites for a fresh test installation. This does not authorize unrelated file removal or resetting the development PC's live installation during source work.
+- Only within the authorized development test PC installation task, both YimeCore and Rime/PIME test installations and their learning/user-lexicon/blocklist data may be reset and regenerated. Historical PID equality, old transaction tickets, backup restoration and preservation of failed test state are not prerequisites for a fresh test installation. This does not authorize unrelated file removal or resetting the development PC's live installation during source work.
 - Keep product ownership and unrelated software boundaries. Bundled dictionaries, connected-speech assets and private fonts are replaced from each product's own package. System fonts and the other product's installation are not owned by this installer.
 - Prioritize repeatable install/uninstall/reinstall and explicit test-data reset. Production user-data migration/backup/restore is deferred. Do not claim native installation or input acceptance from isolated filesystem tests.
 - Work and validate locally first, then commit and push under the resumed delivery authorization. Test-PC installation starts only after that commit passes CI and a complete package is delivered. Source/document cleanup does not itself authorize changing live installations.
-- Development/test handoff uses Git branches: the completed `codex/yimecore-replacement-experiment` phase is retired after main integration; subsequent work starts on a goal-specific `codex/*` branch from current main and publishes `installer/simple/HANDOFF.md`. `perf/i7-7820x-local` remains the test-report branch under `docs/testing/simple-maintenance/`. Completed handoffs are historical, not requests to repeat synchronization or installation. Do not use shared `.tmp` paths as current instructions or evidence delivery. Large packages use an explicitly identified GitHub artifact/release URL and SHA-256 recorded in the branch; source checkout alone is not package delivery.
+- When a task includes a development/test handoff, use Git branches. The completed `codex/yimecore-replacement-experiment` phase is retired after main integration; subsequent work starts on a goal-specific `codex/*` branch from current main and publishes `installer/simple/HANDOFF.md`. `perf/i7-7820x-local` is the existing x64 test-report branch under `docs/testing/simple-maintenance/`. Completed handoffs are historical, not requests to repeat synchronization or installation. Do not use shared `.tmp` paths as current instructions or evidence delivery. Large packages use an explicitly identified GitHub artifact/release URL and SHA-256 recorded in the branch; source checkout alone is not package delivery.
 
 ## PowerShell invocation preflight (user decision, 2026-09-10)
 
@@ -62,13 +88,13 @@
 
 These rules exist to prevent AI-assisted edits from destabilizing PIME/Rime host integration.
 
-## Current development scope (user decision, updated 2026-09-04)
+## 平台试验与标准键盘回归范围（2027-01-01）
 
-- Approved experiment targets are mainstream Windows x86-64 PCs and Windows ARM64 PCs, alongside the current development PC (`MYCOMPUTER`) and its x64/x86 WOW64 surfaces. x86 means 32-bit applications under WOW64, not a separate 32-bit Windows/hardware workstream. Only these explicitly listed target classes are in scope. Do not provision cloud machines or purchase hardware without separate authorization. Physical acceptance requires an identified available target; cross-compilation is not native execution or compatibility evidence.
-- Advance the x86 workstream alongside x64 L5 daily use and L6 sealing. The x86 sequence is source build and isolated contracts, dual-architecture packaging, installed x86 registered-host verification, then Firefox/Notepad++ 32-bit live-host acceptance and sealing. An earlier stage does not imply a later stage passed.
+- 主流 Windows x64 和 ARM64 是已批准的平台试验目标。本机试验入口的机器校验只适用于该入口。实机验收须核对可用目标，交叉编译不能证明原生运行或兼容性。未经另行授权，不扩展目标类别、不采购硬件或开通云机器。
+- 仅标准键盘及其对应触摸键盘维护 x86 回归，按实际进度分别记录源码构建与隔离验证、双架构制包、安装态注册宿主、32 位 Firefox 和 Notepad++ 真实输入与封存结果。前一阶段通过不能推定后一阶段通过。
 - Existing x86/ARM64 package files belonging to the legacy CLSID/Profile remain read-only historical/rollback payloads. Never execute or relabel them as the resumed current product. Resumed artifacts must be rebuilt from current source with the active local-product identity into new isolated output. ARM64 native Runtime/Broker, packaging and real registered/live hosts require their own evidence; the current x64 installed package is not an ARM64 installer.
 - Preserve historical raw evidence and rollback payloads without relabeling their outcome. Current documentation follows the approved target allowlist. Static payload integrity and production-registration preservation checks remain mandatory.
-- Default entry points follow `tools/yimecore/development-scope.json`. The source experiment lane remains pinned to MYCOMPUTER x64/x86; the simple x64 installer is machine-independent; resumed mainstream x64/ARM64 work uses `run-platform-experiment.ps1` in separate output, without blocking ongoing L5/L6. Unlisted target classes and synthetic hardware quotas are not automatically authorized. Older experiment scripts remain historical unless explicitly invoked by the current scope. Production Rime/PIME, the default input method and user data remain unchanged.
+- [开发主机范围](docs/project/YIMECORE_DEVELOPMENT_HOST_SCOPE.md)和 `tools/yimecore/development-scope.json` 约束相应试验入口。本机源码试验保留机器校验，简版 x64 安装器不绑定机器。主流 x64/ARM64 试验通过 `run-platform-experiment.ps1` 独立输出，与本机 L5/L6 互不阻塞。不自行启用模拟配额或旧试验脚本，不改变生产 Rime/PIME、默认输入法或用户数据。
 
 ## Dual independent product development (user decision, 2026-09-05)
 
@@ -92,16 +118,16 @@ These rules exist to prevent AI-assisted edits from destabilizing PIME/Rime host
 - The guard test `TestNativeBackendKeepsRimeOwnedCandidatePaging` is intentional. Do not weaken or remove it to make an unrelated candidate-window change pass.
 - The Go-side `candidatePageSize` field must stay synchronized with Rime's `menu.page_size`. The sync mechanism works through `rimeState.PageSize`: `nativeBackend.State()` reads it from Rime, `applyStateToResponse` writes it back to `ime.candidatePageSize`, and `setCandidatePageSize` confirms the value after `reloadBackendForSchema`. Do not break this readback chain or introduce a separate Go-side page size that diverges from Rime's actual value.
 - Do not assume Rime custom YAML keys are unquoted. Real user files may contain `"menu/page_size": 6`; any page-size read/write helper must support both quoted and unquoted `menu/page_size` keys or page-size changes will appear to "do nothing".
-- When the candidate-count setting appears stuck, verify all three layers before changing logic: the language-bar command ID in `go_backend.log`, the actual files under `%APPDATA%\\PIME\\Rime`, and the installed runtime under `C:\Program Files (x86)\YIME`. Do not trust unit tests alone for this failure.
+- When candidate count appears stuck, check the language-bar command ID in `go_backend.log`, the active PIME/Rime user data and the runtime actually loaded from the verified installation. Unit tests alone cannot establish the installed result.
 - Do not assume a source fix is live until you verify the installed `server.exe` and `rime_deployer.exe` were rebuilt, packaged, installed, and the running `PIMELauncher` and `server.exe` processes were restarted. Old installed binaries can make a correct source fix look ineffective.
 - Do not assume language-bar submenu clicks always arrive as an integer top-level `req.ID` or `data.commandId`. Real host callbacks may report the clicked submenu item through `data.id` while the top-level button ID stays a string such as `reverse-lookup`; keep that compatibility covered by regression tests before refactoring command parsing.
 - Do not "simplify" `commandIDFromRequest` by removing `data.id` fallback unless you have a host-level reproduction proving submenu clicks still reach `onCommand` correctly. Breaking submenu command decoding can make harmless reverse-lookup clicks look like host crashes or silent no-ops.
-- When the reported bug is "language-bar click exits the host" or "menu click does nothing", verify the installed `C:\Program Files (x86)\YIME\go-backend\server.exe` timestamp changed and then reproduce once against the installed runtime before concluding the source fix worked. Source-only validation is not enough for TSF menu regressions.
+- For a language-bar crash or unresponsive menu, verify the installed product identity and the updated `go-backend/server.exe` under its actual installation root. Reproduce against that runtime when authorized. Keep source-only results separate from installed TSF verification.
 - The Win32 PIMELauncher build requires the pinned `Rust_TOOLCHAIN=1.97.0-i686-pc-windows-msvc` (set in the root `CMakeLists.txt`) plus Corrosion v0.6.1. Do not "fix" the build by unpinning the toolchain, removing `PIMELauncher/.cargo/config.toml`'s `build.target`, or downgrading Corrosion: with an x86_64 host toolchain, Corrosion leaks i686 target MSVC lib paths into host-side build-scripts (serde etc.), causing LNK4272 machine-type conflicts and 100+ unresolved externals. The prerequisite is `rustup toolchain install 1.97.0-i686-pc-windows-msvc`.
-- Before diagnosing Rust as missing, check `C:\Users\tsaan\.cargo\bin\cargo.exe` and `rustup.exe` directly. This machine has repeatedly had a valid Rust installation while `%USERPROFILE%\.cargo\bin` was missing from `PATH`. Restore that user PATH entry and verify `rustup run 1.97.0-i686-pc-windows-msvc cargo --version`; do not reinstall Rust, change the pinned toolchain, or switch the Win32 build to an x64 host merely because `cargo` is not found in one shell.
+- If Cargo is unavailable in a shell, check the active toolchain and verify `rustup run 1.97.0-i686-pc-windows-msvc cargo --version`. Do not infer a missing installation, change user settings or switch the pinned host based on a shell lookup alone.
 - `rustup target add i686-pc-windows-msvc` on the default x64 toolchain is not an adequate substitute for the pinned i686 host toolchain. Development setup and CI must install the host toolchain with `rustup toolchain install 1.97.0-i686-pc-windows-msvc --profile minimal`; standalone PIMELauncher verification should use `rustup run 1.97.0-i686-pc-windows-msvc cargo test`.
-- When `git`/`cmake` FetchContent fails with "Failed to connect to github.com:443" on this machine, it is not a transient outage. The WinINET system proxy (`localhost:1081`) is enabled but command-line git/cmake do not read it; set `$env:HTTPS_PROXY = "http://127.0.0.1:1081"` (and `HTTP_PROXY`) before reconfiguring. Do not delete `build/CMakeFiles` casually — that invalidates FetchContent stamps and forces a re-clone of corrosion, which needs the proxy.
-- CodeIntegrity Operational events 3033/3077 mentioning `PIMELauncher.exe` loading `go-backend\server.exe` are audit records from Smart App Control (this machine runs SAC in enforce mode) about the unsigned dev binary — not evidence of a YIME crash or a broken install. The log also contains unrelated noise (Bonjour `mdnsNSP.dll`, Keyman). Check the event message paths before attributing failures to YIME, and remember unsigned binaries may be blocked outright on other SAC/WDAC-enforced machines; public release requires trusted signing.
+- For FetchContent failures, retain the error and check the dependency source and cache. Preserve valid Corrosion stamps. A connection error alone does not establish its cause or authorize network changes.
+- 核对 CodeIntegrity/Operational 事件的文件路径、时间和哈希。3077 表示策略实际阻止了对应文件，不能一概当作审计记录，也不能据此认定 Yime 崩溃或安装损坏。自签名验签成功与 SAC 放行分别记录。
 - YimeCore Broker transport connections own only the sessions they opened. EOF cleanup must release those sessions and their quota, but must not close sessions opened by another live connection from the same authenticated client process.
 - Do not treat `TF_S_ASYNC` as a successful document edit. Registered-host UI and surface state may change only from the actual `DoEditSession` completion result; failed writes must leave host text unchanged, close candidate UI, and disconnect the surface for recovery. Keep both x64 and x86 delayed-lock and failed-write registered-host regressions.
 - User decision (2026-09-05, L5 D2-F-01): on focus loss cancel unconfirmed YimeCore composition, removing only its preedit range. Never silently commit raw ASCII or select Chinese on the user's behalf. Reuse internal cancellation semantics, not a synthesized Escape sent to the newly focused application. Host-driven termination must use its supplied write cookie; planned confirmed commits must be preserved. Deferred cancellation must retain and match the exact original composition identity so it cannot erase a newer composition or committed text.
@@ -129,3 +155,32 @@ These rules exist to prevent AI-assisted edits from destabilizing PIME/Rime host
 - Treat historical `v` spellings as compatibility input only. Registered form families such as `iu/iou`, `ui/uei`, `un/uen`, and `yo/io` must share the reviewed normalization rules; do not create parallel encodings.
 - The rule catalog may document sources and transformations but must not contain Yinyuan IDs, code symbols, physical keys, or `vk_key` mappings. Those would create a second intermediate code table.
 - Python under `tools/lexicon` and the migrated `syllable`/`yime` packages is offline tooling only. It must not import `pywin32`, `pynput`, Tk, or PyInstaller, must not enter the installer, and must not become a second Windows input runtime.
+
+## Project files, worktrees, branches and test evidence
+
+### Start with the existing workspace
+
+- Run `git status -sb`, `git worktree list --porcelain`, `git branch -vv` and `git stash list` before allocating new workspace or retiring old work. Record the starting HEAD, relevant paths and pre-existing changes. Inspect the owning repository with `git -C <path> rev-parse --show-toplevel --git-common-dir`. A directory under `.worktrees` may be an independent clone, another repository's linked checkout or a plain snapshot. Check both registered worktrees outside the project and unlisted directories inside it.
+- Reuse the goal's branch and checkout if idle and compatible with its base, product, layout and test identity. Keep retries, review fixes and test iterations on that branch. Create a separate checkout only for a concrete isolation need such as concurrent edits, a pinned baseline or incompatible builds. Prefer a linked worktree to a clone. For new checkouts prefer a sibling directory outside the main tree. Respect existing required paths and handoff rules.
+- In the existing task notes or handoff, record the goal, owner, base SHA, branch, path, reason for isolation and retirement condition. For a comparison, record the command to reproduce it and the exact commit of any detached HEAD. Give each exception a next review point. Do not switch, reset, stash or repurpose someone else's working directory.
+
+### Bound the output of each run
+
+- Use the project's canonical source and generation paths. Keep edits to code, scripts, tests and fixtures in their owning source directories. Review reusable work found in ignored directories before promoting it. Never copy a diagnostic overlay into a product or change a locked projection as housekeeping.
+- Give scratch files one ignored directory per goal, normally `.tmp/<goal>/`. Put regenerable outputs in the existing build location or `.generated/<goal>/`. Separate concurrent runs and incompatible product, layout, architecture or toolchain inputs. Reuse compatible caches. Rotate a run directory only after preserving its evidence and checking for active readers. Keep one current output set per configuration by default.
+- Copy from an explicit input list. Exclude Git metadata, other worktrees, caches, environments, previous output and the destination itself from recursive staging. Never put a new output tree inside a source being recursively copied. Avoid one full checkout, dictionary set, browser runtime or extracted package per sample. Reuse verified immutable inputs where the product boundaries allow it. Never link mutable files across tests, products or installations.
+- Keep source, build definitions, dependency locks, required tracked artifacts and compact test reports in Git. Keep disposable builds, browser profiles, machine paths, credentials and raw private data out of commits. Use the established delivery channel for large packages. A local archive is not a delivery or a license to publish.
+
+### Preserve evidence before reclaiming space
+
+- Maintain one index per campaign in the existing test report or handoff. Identify each run by product, commit, package SHA-256, machine, architecture, layout, device, scenario and result. Link the scripts, configuration, original observations and failure logs needed to reproduce or assess it. Distinguish offline checks, CI, installed-host observations and explicit human feedback. Preserve failed, interrupted and uncertain outcomes with their original identities.
+- Before removing an old package, check current processes, registrations, installation receipts, inventory hashes, overlays, maintenance and rollback scripts, and references from reports. Keep required paths intact, including input dictionaries, fonts, withdrawal tools, pending operations and their records. A missing process, an ignored path or identical contents alone never establish that a file is disposable. Keep one verified package plus its manifest for a retired build when sufficient, and archive linked evidence before removing staging copies.
+- Store valuable material outside all Git worktrees in a user-controlled archive. Use a dated directory per campaign or cleanup, a short index, original relative paths, SHA-256 sums and recovery instructions. Save staged and unstaged binary-capable diffs separately, untracked and relevant ignored files, and any unique commits. Record bundle prerequisites and check alternates, submodules and detached commits. A patch alone misses untracked files. Verify hashes, trial-restore unique work in a fresh directory, and compare HEAD, index and working changes before deleting the originals. Update existing recovery mappings when moving their inputs. Reuse a verified archive instead of copying it into every subsequent one.
+
+### Close the task and review growth
+
+- After each run, stop only the helpers you started once their work is complete. Remove your disposable intermediates, obsolete staging copies and temporary profiles once the required results are saved. At handoff or merge, reconcile new files, branches and worktrees against the starting inventory. Leave a reason and next review point for anything still needed. Check for leftover output after failed or interrupted runs too.
+- Storage audits and machine maintenance are separate tasks. Do not create a scheduler or change CI retention without a user request.
+- Retire completed linked worktrees with `git worktree remove <path>` from the owning repository after checking locks, active users, staged, unstaged, untracked and ignored files. Verify the intended integration target with `git merge-base --is-ancestor <tip> <target>`. Check upstream drift, open PRs, stashes, other checkouts and handoff references. Use `git branch -d <name>` for a verified redundant local branch. For squash merges or divergent tips, preserve the branch until equivalence or recovery is verified and removal is authorized.
+- Protect main, long-lived product and layout branches, required report branches, active work and dependencies. Preserve the working development environment, vendor inputs, source data, installation evidence and user state. Routine cleanup covers only the current task's disposable outputs and completed temporary work created for it. Broader cleanup needs user authorization. Never infer permission to delete remote branches, alter installations, rewrite history or remove archives.
+- Recheck the exact resolved path, ownership, file identity and Git state immediately before removal. Skip changed, locked, unreadable or ambiguous items. Never follow links or junctions into other locations. Avoid blanket clean, force removal and unscoped pruning. After cleanup, verify retained changes, references and restoration paths. Report what was removed, what remains and why, archive locations, and before/after counts and space for bulk cleanups. Account for new archive space separately.

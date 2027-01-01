@@ -50,7 +50,7 @@
 | x86 `PIMETextService.dll` | `82016056F9D8B872`（13:11 增量重编版） |
 | x64 `PIMETextService.dll` | `258B37F500B4E0B7` |
 
-**corrosion 网络问题定位与解决**：github 直连失败的根因不是瞬断，而是本机走 `localhost:1081` 本地代理（WinINET 系统代理开启），git/cmake 命令行不读系统代理。设 `HTTPS_PROXY=http://127.0.0.1:1081` 后重 configure 成功，`build/_deps/corrosion-src` 恢复，增量构建 7s 通过。
+**Corrosion 构建验证**：GitHub 依赖获取曾失败。解决该机网络问题后，重新配置恢复了 `build/_deps/corrosion-src`，增量构建用时 7 秒并通过。
 
 ### 2. 重启自启动 ✅
 
@@ -152,7 +152,7 @@ build64/PIMETextService/Release/PIMERpcResponseTests.exe  SHA256前16=C280C6FEE1
    - 2026-07-11 21:54–22:00 有 131 条 `server.exe` CI 审计事件；当前本机已放行，但在全新 SAC/WDAC 强制机上未签名 `server.exe`/工具可能被阻止。
    - 建议：公开发布前取得可信签名（OV/EV 或 SignPath 开源免费签名），或明确文档声明“SAC/WDAC 强制模式需放行/审计模式”。
 
-4. ~~**网络尾巴（小）**~~ ✅ **已修复（重启后 13:10）**：github 直连不通的根因是本机走 `localhost:1081` 本地代理（WinINET 系统代理），而 git/cmake 不读系统代理设置。设 `HTTPS_PROXY=http://127.0.0.1:1081` 环境变量后 configure 成功，`build/_deps/corrosion-src` 已恢复，增量构建正常。注意：以后命令行重 configure `build/` 需带该代理环境变量（或 `git config --global http.proxy`）。仍可考虑 vendoring corrosion 彻底脱网。
+4. **依赖获取已恢复**（当日重启后 13:10）。该次实测仅覆盖当时的构建环境。
 
 ## 可接受的开发期现状
 

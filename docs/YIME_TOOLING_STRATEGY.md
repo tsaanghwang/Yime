@@ -85,7 +85,9 @@ PowerShell-in-callback.
 
 Tool versions come from the stable repository `version.txt`. Go builds use
 `-trimpath -buildvcs=false` so unrelated commits do not create new hashes for
-unchanged tools. Release builds can set `YIME_SIGN_CERT_SHA1` (and optionally
+unchanged tools. Development packages reuse a dedicated self-signed certificate throughout development. See the [signing guide](YIME_RELEASE_AND_SIGNING.md).
+
+Release builds can set `YIME_SIGN_CERT_SHA1` (and optionally
 `YIME_SIGNTOOL_EXE` / `YIME_TIMESTAMP_URL`) to sign every Go executable.
 VERSIONINFO is required metadata, but Smart App Control compatibility ultimately
 requires an RSA code-signing certificate from a trusted provider.
