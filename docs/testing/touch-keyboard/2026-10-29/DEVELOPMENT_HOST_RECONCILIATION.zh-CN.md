@@ -4,7 +4,7 @@
 
 ## 源码与旧提示
 
-本机开始时位于干净的 `codex/touch-keyboard-h02-navigation`，HEAD 为 `2ef4beb13d245e0069bc222afb44c9e4aeaa7e3d`，落后同名远端一个提交。已先快进至 `7723c6f6031623316393804ec91d276d287e3e01`，保留此分支，再切到与 origin/main 一致的 `5f98f289f9391da7460f5709f97d0d0f7aba8fdd`，从主线建立本次文档分支。
+本轮核对 H02 从 `2ef4beb13d245e0069bc222afb44c9e4aeaa7e3d` 至 `7723c6f6031623316393804ec91d276d287e3e01` 的改动，主线基准为 `5f98f289f9391da7460f5709f97d0d0f7aba8fdd`。
 
 最后一个 H02 提交把手势原有取消世代传入 hostSink，并通过真实 UP 路径覆盖最终消息泵取消；它已随 [PR #77](https://github.com/tsaanghwang/Yime/pull/77) 合并。后续 #78 的 ARM64 原生源码工作、#79/#80 的触笔/任务栏与测试夹具修复、#81 的 ARM64 包检查、#82 的紧凑触屏视图也已合并。因此平台旧提示中的“继续 H02 开发、寻找下一实现步骤”不再是当前任务。
 
