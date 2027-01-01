@@ -96,7 +96,7 @@ test.20 完整包：`.generated\host56-2e4b4727\output\YimeCore-18u-0.1.0-18u-te
 - SHA-256 `3850b0f47bf5696a26cf978c4df356841b0606a5cb1e7f6c42ab65942846f4f3`。
 - 原生构建、内存编辑测试、两个 Go 包测试、Go 构建、四盘前端构建、签名状态记录、制包七步均通过。六个二进制文件均为 `NotSigned`。该流程未运行完整 CTest 或另行复测第 4 节的符号链接用例。
 - ZIP 内 51 个文件逐项核对通过，含 44 个载荷文件。配套输入法 DLL 与 test.20 不同，四套盘面及长按气泡 JSON 与 test.20 逐字节相同。第 7 节的回退包摘要已复核。
-- `package-receipt.json` 与 `scope.json` 保存回执和执行范围。制包未安装、未注册、未运行产品，未改变默认输入法。升级和回退另有当轮记录。
+- 当轮构建输出根目录下的 `package/package-receipt.json` 和 `evidence/scope.json` 分别记录制包回执与执行范围。历史位置和升级回退说明索引见[原始制包记录](https://github.com/tsaanghwang/Yime/blob/758ecb82f4e735938ee2e38d23c24d1b6d493639/docs/testing/touch-keyboard/2026-12-19/edit-keys-test21.zh-CN.md#L95-L99)。制包未安装、未注册、未运行产品，未改变默认输入法。
 
 ## 9. 2026-12-20 本机升级核验
 
