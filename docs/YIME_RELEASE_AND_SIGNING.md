@@ -2,6 +2,15 @@
 
 当前安装工程是 [installer/simple](../installer/simple/README.md)。YimeCore 与 Rime/PIME 各自完整制包；可单选，也可用共同菜单选择两套。简版工程没有正式签名发布流水线，CI 绿色不表示签名发行包已经生成。
 
+## 开发期签名
+
+自 2027-01-01 起，正式发布前的整个开发期，YimeCore、Rime/PIME 及各键盘的开发包统一使用开发专用自签名证书。复用有效证书，无需每次确认。旧文档中的“等待签名审批”不再约束开发。正式证书申请、采购和发行签名验收均不阻塞日常开发。
+
+- 本机使用当前用户的 `Yime Local Development` 证书。只在失效、缺失或实际签名失败时处理证书问题。开发私钥留在本机，不写入仓库、交付包或正式发布配置。
+- 签名后按最终文件更新清单、大小和 SHA-256，再验签、校验包并打包。已有未签名中间产物保留原状态，不能把构建成功当作签名完成。
+- 当前 `installer/simple/Sign-DevelopmentPackage.ps1` 从已校验的未签名 Windows amd64 YimeCore 或 YimeCore 18u 包生成独立的 `-devsigned` 副本。它只签载荷中的 EXE、DLL，不覆盖原包。其他产品、架构和 CI 的签名状态以实际产物为准。
+- 自签名解决开发文件的签名与完整性验证，不保证 Smart App Control 放行。遇到拦截按[故障排查指南](YIME_TROUBLESHOOTING.md)处理，继续不受影响的工作。仅在确需用户决策或实际影响交付时说明阻塞点。
+
 ## 开发构建
 
 按 `tools/toolchain.lock.json` 准备工具链，执行 `python tools/verify_toolchain_lock.py`。Win32 PIMELauncher 使用固定的 `1.97.0-i686-pc-windows-msvc` host 工具链与 Corrosion v0.6.1。Go EXE 版本来自 `version.txt`，构建保持 `-trimpath -buildvcs=false`；依赖来源及资源哈希按现有构建入口验证。
@@ -20,7 +29,7 @@ Rime/PIME 从根目录 `Build.ps1` 构建并制包；YimeCore 先用 `tools/yime
 
 公开发行前需要受 Windows 信任的代码签名，覆盖实际启动和加载的内部 EXE/DLL。现有 Go 构建保留 `YIME_SIGN_CERT_SHA1`、`YIME_SIGNTOOL_EXE`、`YIME_TIMESTAMP_URL` 及 `YIME_RELEASE_SIGNING_REQUIRED` 支持；这不等于完整简版包已签名。正式发布前应实现并验证整包签名流程，记录验证结果；不要宣称 `v*` 标签现已自动完成该流程。
 
-未签名包限当前开发与受控测试使用。版本资源和自签名证书不能替代公开发行所需的信任。保管签名凭据，不提交私钥、PFX 或密码。
+开发自签名包仅用于开发和受控测试。版本资源和自签名证书不能替代公开发行所需的信任。保管签名凭据，不提交私钥、PFX 或密码。
 
 ## 安装验收与维护
 
