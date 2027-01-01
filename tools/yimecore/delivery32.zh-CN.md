@@ -1,6 +1,6 @@
-# test.32 R2 四盘交付合同与离线验证计划
+# test.32 R2 四盘交付合同与产品回归范围
 
-本文对应 R2 工作区。245f1bbf 已安装版和此前 498 项阶段结果的身份保持不变。新增反例尚未执行。
+本文对应 R2 工作区。245f1bbf 的安装记录和此前 498 项阶段结果只适用于原版本。合同形成时新增反例尚未执行，后续结果须按提交单独核对。
 
 ## 配套和执行权
 
@@ -47,28 +47,10 @@
 
 表中描述的是协议与源码能力。内存夹具不访问系统剪贴板。实际 Word 和记事本语义、系统剪贴板及触控表现须在授权的隔离环境单独验收。
 
-## 独立离线构建机 Yime-Build-x64
+## R2 产品回归范围
 
-本节仅为建设方案。没有创建、下载、安装、挂载、编译或操作旧虚拟机。以下步骤都需要后续批准。
-
-### 权利与资源
-
-- 优先核实是否已有覆盖本人、本机虚拟 Windows 实例及开发测试用途的许可。保留具体版本、授权渠道、获许可用户或设备、虚拟实例数、期限、激活方式和可用介质来源。仅有主机激活记录无法判定。商业许可参阅[微软虚拟桌面许可指南](https://www.microsoft.com/licensing/guidance/Windows-11-Licensing-for-Virtual-Desktops)，若用 [Visual Studio 订阅](https://learn.microsoft.com/en-us/visualstudio/subscriptions/what-are-subscriptions)，逐项核对订阅权益和用途。现无可核实的新增实例授权证明。
-- [Windows 11 Enterprise 评估版](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-11-enterprise)为 90 天评估，须核实评估用途和激活条件，不能直接规划为长期离线构建许可。如现有介质要求联网登录或激活，先停在许可决策，另行审批无源码的初始化安排。禁止使用旧验收机克隆或回滚延长评估。
-- 拟建独立第二代 x64 虚拟机，8 vCPU、16 GiB 内存、96 GiB 动态 VHDX，独立账户与独立磁盘，安全启动、vTPM，禁用检查点。主机 C 盘本轮约 233.8 GiB 可用。预留 60 GiB 警戒线，并计入两块动态盘后续增长、介质和双架构缓存。启用前实测两侧余量。
-- 机器不配虚拟网卡，不启用增强会话、共享盘、剪贴板重定向、云同步或网络代理。不安装 Word，不安装或注册音元。固定新 VM ID、唯一独立无父盘系统盘及空光驱。不得照搬旧 Host-Tools.ps1 的旧机 ID 和单网卡条件。不得连接或修改 Yime-Dev-x64。
-
-### 介质复用条件
-
-1. 本轮只读核验主机 VS17.14.30/Layout 共 748 文件、2,857,058,601 字节，汇总 SHA-256 为 `5327bf20551bf5cde98f8c0b2689fcb09d279c9dd5e7c1c5067125e6394ba51c`。按相对路径正斜杠、区分大小写排序，逐行小写哈希、两个空格、路径、LF，UTF-8 无 BOM 再哈希。VS171430-TAR.iso 为 `7b3d610ae9379561b43e6cf227864fa4542f82ed606c0c1ea3448c388d8f103e`。复用前核实 Build Tools 许可、官方签名与固定清单。另行批准后只读挂载，在新来宾解包再验 748 项，使用官方离线方式。任何缺件、证书或策略异常即停止，不联网补包。
-2. [VS 2022 17.14.30](https://learn.microsoft.com/en-us/visualstudio/releases/2022/release-history) 生成号 17.14.37203.1。六项组件为 Microsoft.VisualStudio.Workload.VCTools、Microsoft.Component.MSBuild、Microsoft.VisualStudio.Component.VC.CMake.Project、Microsoft.VisualStudio.Component.VC.Tools.x86.x64、Microsoft.VisualStudio.Component.VC.Tools.ARM64、Microsoft.VisualStudio.Component.Windows11SDK.26100。核实 15 项实际文件哈希及 MSVC 14.44.35207、SDK 10.0.26100.0、MSBuild 17.14.40.60911、CMake 3.31.6-msvc6。固定旧工具链仅用于隔离复现。
-3. 前次回归配置对应 [Go 1.26.4 Windows amd64 ZIP](https://go.dev/dl/) SHA-256 `3ca8fb4630b07c419cbdd51f754e31363cfcfb83b3a5354d9e895c90be2cc345`。本次未在项目及下载目录找到对应 ZIP，尚未下载。go-backend/go.mod 声明 go 1.25，无外部 require。另核对嵌入资源、字体加载夹具、固定词典、可再分发权限与测试所需路径，不复制用户缓存、配置或真实数据。前次导出文件数仅作参考，须从新签名提交重新生成逐项清单。
-4. 预检时主机确认网络适配器数为零、无映射与检查点，来宾确认无可用网络接口、默认路由、重定向资源、同步或转发通道。只在限定传输阶段通过 PowerShell Direct 取回白名单证据，禁止代理联网、共享盘和传入任意脚本。运行期间保持隔离，前后复核，不能只依赖 GOPROXY=off、安装器参数或遥测设置。无需向公网发探测请求。
-
-### 后续验证顺序
-
-另行获准且环境预检通过后，固定签名提交、工具链和协议来源。按提交只读传入源码，不携带运行目录、旧凭证、旧产物或用户文档。各架构使用独立缓存，按工具版本、架构和正式选项隔离，禁止跨版本复用测试结果。
+以下是验证要求，不代表执行结果或操作许可。正式构建保留原有隔离和授权要求。核对签名提交、工具链和协议来源，按架构、工具版本和正式选项独立记录。
 
 1. 三个 Go 包 tsffrontend、touchkeyboard、yime-touch-keyboard 完整离线回归，使用固定本地工具链、禁用模块联网、独立临时目录和字体夹具。单独核对跳过、失败、包结束和退出码。另用合成目录执行两种 PowerShell 的维护保护测试。
 2. 沿用 installed-18u-compile.yml 正式四开关，Release x64 运行前端编辑、正式输入序列、注册策略、输入中止诊断、失败观察、安装证明六项纯测试。另验证真实进程句柄绑定与退出，不注册 TSF。通过后交叉编译 ARM64 并核验 PE，不能视为 ARM64 执行。
-3. 原始日志、退出码、来源清单、配置与产物哈希按架构取回交叉核验。出现安全审批拒绝或身份不符立即停止。不得重试联网主机上被拦截的命令，不换外壳或让人员代跑。真实宿主验收另案授权。
+3. 保存并交叉核对原始日志、退出码、来源清单、配置及产物哈希。审批拒绝或身份不符时停止相关操作，禁止规避限制。真实宿主正文与光标回读和物理触摸验收须另外记录。
