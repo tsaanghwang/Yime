@@ -2,6 +2,10 @@
 
 更新：2026-11-03。项目保持 YimeCore 与 Rime/PIME 独立产品边界，同时推进隔离的 18u/CN134 输入链。主线、候选分支、固定包与实机结果以[项目现状](YIME_PROJECT_ASSESSMENT.md)统一索引，再按产品和任务进入专项资料。
 
+## 先判断资料适用范围
+
+产品开发先看[项目约束](../AGENTS.md)和[键盘 x86 支持合约](project/KEYBOARD_X86_SCOPE.zh-CN.md)。执行特定机器的构建、安装或维护时，再查[开发主机范围](project/YIMECORE_DEVELOPMENT_HOST_SCOPE.md)。交接、验收台账和复审结论按原版本和设备追溯，不据此推定当前状态或新增开发前置条件。
+
 ## 当前工程入口
 
 | 文档 | 回答的问题 |
