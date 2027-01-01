@@ -41,6 +41,7 @@ type Engine struct {
 	modelLearned       map[prefixCacheKey][]candidateIdentity
 	linearReranker     bool
 	previousCommit     string
+	distinctPrefixText bool
 	pageNumber         int
 	hasNextPage        bool
 	activeSegment      *engineapi.Segment
@@ -74,6 +75,17 @@ func NewEngine(index *Index, candidateLimit int) (*Engine, error) {
 // NewFileEngine constructs a session over a validated compact E1 index.
 func NewFileEngine(index *FileIndex, candidateLimit int) (*Engine, error) {
 	return newEngine(index, candidateLimit)
+}
+
+// NewTouchFileEngine keeps the immutable dictionary intact but offers one
+// target per commit string on the text-only touch keyboard.
+func NewTouchFileEngine(index *FileIndex, candidateLimit int) (*Engine, error) {
+	e, err := NewFileEngine(index, candidateLimit)
+	if err != nil {
+		return nil, err
+	}
+	e.distinctPrefixText = true
+	return e, nil
 }
 
 // NewBundleEngine constructs a session over an immutable core index and an
@@ -752,6 +764,30 @@ func (e *Engine) Reset() engineapi.Result {
 	return engineapi.Result{State: e.snapshot()}
 }
 
+// touchPrefixRecords takes the first (best) binding in static index order.
+// Read through aliases to fill both the page and its lookahead. Never compact
+// in place: lookup slices can be shared with other sessions and the composer.
+func (e *Engine) touchPrefixRecords(limit int) []record {
+	for fetch := limit; ; fetch *= 2 {
+		source := e.sentencePrefixRecords(e.rawInput, fetch)
+		seen := make(map[string]bool, limit)
+		out := make([]record, 0, limit)
+		for _, r := range source {
+			if seen[r.text] {
+				continue
+			}
+			seen[r.text] = true
+			out = append(out, r)
+			if len(out) == limit {
+				return out
+			}
+		}
+		if len(source) < fetch {
+			return out
+		}
+	}
+}
+
 func (e *Engine) refresh() {
 	e.syncUserModelReadCache()
 	if e.rawInput == "" {
@@ -802,7 +838,12 @@ func (e *Engine) refresh() {
 	e.sentence = e.bestSentence(lexicalExactCandidates, fetchLimit)
 	pool := append([]engineapi.Candidate(nil), lexicalExactCandidates...)
 	if len(pool) == 0 && (e.sentence == nil || !e.sentence.Exact) {
-		records := e.sentencePrefixRecords(e.rawInput, fetchLimit)
+		var records []record
+		if e.distinctPrefixText {
+			records = e.touchPrefixRecords(fetchLimit)
+		} else {
+			records = e.sentencePrefixRecords(e.rawInput, fetchLimit)
+		}
 		pool = make([]engineapi.Candidate, 0, len(records))
 		for _, item := range records {
 			candidate := engineapi.Candidate{
@@ -816,8 +857,12 @@ func (e *Engine) refresh() {
 			e.scoreCandidate(&candidate)
 			pool = append(pool, candidate)
 		}
+		// Preserve the static index tie order for touch: re-sorting a growing
+		// prefix at a page boundary can move an earlier item onto a later page.
+		if !e.distinctPrefixText {
+			rankCandidates(pool)
+		}
 	}
-	rankCandidates(pool)
 	start := e.pageNumber * e.limit
 	if start >= len(pool) {
 		if e.pageNumber > 0 {

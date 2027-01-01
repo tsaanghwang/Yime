@@ -80,7 +80,7 @@ func OpenRuntime(root, dataDir string) (_ *Runtime, err error) {
 		if !ok {
 			return nil, errors.New("unknown input mode")
 		}
-		return yimecore.NewFileEngine(index, 9)
+		return yimecore.NewTouchFileEngine(index, labPageSize)
 	})
 	return r, nil
 }
