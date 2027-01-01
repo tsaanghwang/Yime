@@ -1,6 +1,7 @@
 package keyboardlab
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -127,6 +128,14 @@ func (e *keyboardEngine) Apply(event engineapi.Event) (engineapi.Result, error) 
 	if isCodingSymbol(result.State.RawInput) {
 		return e.literalPage(0)
 	}
+	// Complete composed sentences live outside the dictionary rows.
+	if c := e.baseState.Sentence; c != nil && c.Exact && len(c.Segments) > 1 &&
+		c.Code == e.baseState.RawInput && len(e.baseState.Candidates) == 0 && e.baseState.ActiveSegment == nil {
+		row := *c
+		row.ID = sentenceRowID(c.ID)
+		e.state.Candidates = []engineapi.Candidate{row}
+		result.State = e.state
+	}
 	return result, nil
 }
 
@@ -144,6 +153,12 @@ func (e *keyboardEngine) literal(text string) (engineapi.Result, error) {
 	}
 	result.Commit += e.punctuation(text, true)
 	return result, nil
+}
+
+// Path IDs can exceed the 512-byte event limit. The private grid cursor
+// and the live keyboard must independently produce the same selection ID.
+func sentenceRowID(path string) string {
+	return fmt.Sprintf("keyboard-lab:sentence:%x", sha256.Sum256([]byte(path)))
 }
 
 func (e *keyboardEngine) Select(id string) (engineapi.Result, error) {
@@ -167,6 +182,9 @@ func (e *keyboardEngine) Select(id string) (engineapi.Result, error) {
 		if _, err := e.enginePage(page); err != nil {
 			return engineapi.Result{}, err
 		}
+	}
+	if c := e.baseState.Sentence; c != nil && len(e.baseState.Candidates) == 0 && id == sentenceRowID(c.ID) {
+		id = c.ID
 	}
 	result, err := e.base.Select(id)
 	if err == nil {

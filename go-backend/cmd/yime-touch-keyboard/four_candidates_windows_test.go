@@ -249,6 +249,40 @@ func TestFourGridDictionary(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.preview = p
+	// This path has no standalone dictionary row. Verify that the real
+	// composer publishes a selectable sentence on both surfaces.
+	for _, grid := range []bool{false, true} {
+		p.editor = previewEditor{}
+		for _, key := range "nihauwuoheNhau" {
+			previewAction(t, p, "input", string(key), "")
+		}
+		const want = "你好我很好"
+		state := p.snapshot.State
+		if len(p.editor.text) != 0 || state.Sentence == nil || len(state.Sentence.Segments) < 2 || len(state.Candidates) != 1 || state.Candidates[0].Text != want {
+			t.Fatalf("sentence strip: %+v", state)
+		}
+		old := p.candidate(0)
+		previewAction(t, p, "backspace", "", "")
+		if p.selectCandidate(old) == nil || len(p.editor.text) != 0 {
+			t.Fatal("stale sentence accepted")
+		}
+		previewAction(t, p, "input", "u", "")
+		if grid {
+			gridToggle(t, a, 0)
+			b := a.currentGrid()
+			if b == nil || len(b.items) != 1 {
+				t.Fatal("sentence grid missing", a.touchMessage)
+			}
+			gridTap(a, b.cell(0))
+		} else {
+			gridTap(a, a.nativeCandidateBox(0, 1))
+		}
+		if string(p.editor.text) != want || p.snapshot.State.RawInput != "" {
+			t.Fatalf("sentence grid=%v text=%q %s", grid, string(p.editor.text), a.touchMessage)
+		}
+		t.Logf("composed sentence grid=%v corrected and selected once: %s", grid, want)
+	}
+
 	for _, mode := range keyboardlab.Modes() {
 		if err := p.switchMode(mode); err != nil {
 			t.Fatal(err)
