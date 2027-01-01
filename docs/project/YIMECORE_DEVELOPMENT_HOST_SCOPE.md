@@ -6,14 +6,14 @@
 
 ## 两条独立执行路线
 
-- 本机试验入口使用 MYCOMPUTER 原生 x64 Runtime/Broker，标准键盘系列维护 x64 与 WOW64 x86 TSF。`local.11` 的 L5 日用和 L6 封存是历史安排。当前安装版本和实测进度须按实物核对。
-- 平台试验：白名单仅列 `mainstream_x64`、`arm64`，使用 `run-platform-experiment.ps1`，不以 L6 完成为启动前置条件。可在本开发机源码构建，实机阶段需指定可用目标。
+- 本机源码试验使用原生 x64 Runtime/Broker，标准键盘系列维护 x64 与 WOW64 x86 TSF。核对实际包身份和验收记录，不能从试验配置推断已安装版本。
+- 平台试验仅限 `mainstream_x64` 和 `arm64`。两条试验路线互不阻塞，实机验证须明确目标。
 - 不自动采购、租用或创建云机器。硬件配额模拟与额外高端实体机分支不在本次批准范围。
 - 正式发布前始终使用[开发自签名](../YIME_RELEASE_AND_SIGNING.md)，不等待正式证书审批。公开发行及生产替换仍需另行授权。
 
 ## 入口与保护
 
-`Get-YimeCoreDevelopmentScope` 仍保护 MYCOMPUTER 本机安装/编排路线；不能把本机包直接装到新目标。`Get-YimeCoreExperimentTarget` 校验独立试验白名单，目标架构必须与 Go/CMake 映射一致。
+`Get-YimeCoreDevelopmentScope` 依据[开发范围配置](../../tools/yimecore/development-scope.json)校验本机安装和编排入口；不能把本机包直接装到新目标。`Get-YimeCoreExperimentTarget` 校验独立试验白名单，目标架构必须与 Go/CMake 映射一致。
 
 `run-platform-experiment.ps1 -Target mainstream_x64` 或 `-Target arm64` 默认为只读 Plan；加 `-Action Build` 才在 `.tmp/yimecore-platform-experiments` 的新子目录从当前身份源码构建 TSF 与 Go 工具，记录源码/PE 哈希并验证机器类型，不安装、不注册、不执行目标二进制。旧身份 x86/ARM64 载荷保持只读，不能重命名或当作新产物。
 

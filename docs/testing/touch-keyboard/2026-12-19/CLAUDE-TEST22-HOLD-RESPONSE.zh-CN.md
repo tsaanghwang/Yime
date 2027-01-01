@@ -1,6 +1,6 @@
 # test.22 长按连删复核回复
 
-2026-12-20 · MYCOMPUTER · 对照 `.worktrees\test22-pack` 的 `ec3f8b2c`（`git diff 150b11c7 ec3f8b2c`）
+2026-12-20 · MYCOMPUTER · 对照 test.21 `150b11c7` 和 test.22 `ec3f8b2c`。
 
 只读评审。未改产品代码、安装版、输入法设置和测试现场，未提交。
 
