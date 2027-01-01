@@ -38,5 +38,5 @@ Reports are especially useful when they involve:
 
 ## Development Builds
 
-Development builds may be unsigned and can be blocked by Smart App Control. Do not disable platform security protections as a project-wide workaround. Public release binaries should use a trusted RSA code-signing certificate; self-signed development certificates are not a substitute for public distribution signing.
+Throughout development until public release, reuse a dedicated self-signed code-signing certificate for development packages. Do not wait for public signing approval or disable platform protections. Smart App Control can still block these builds. Continue unaffected work and record blocked tests as unverified. Public releases require trusted code signing under the [release and signing guide](docs/YIME_RELEASE_AND_SIGNING.md).
 
